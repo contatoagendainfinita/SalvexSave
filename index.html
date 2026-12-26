@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#E1306C" />
+    <title>RioSave — Baixar vídeos do Instagram sem anúncios</title>
+    <meta name="description" content="Baixe vídeos e Reels públicos do Instagram em alta qualidade, sem anúncios e sem pop-ups." />
+    <meta property="og:title" content="RioSave — Baixar vídeos do Instagram sem anúncios" />
+    <meta property="og:description" content="Baixe vídeos e Reels públicos do Instagram em alta qualidade, sem anúncios e sem pop-ups." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('riosave_theme_v1');
+          var isDark =
+            saved === 'dark' ||
+            (!saved && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          if (saved === 'light') isDark = false;
+          if (isDark) document.documentElement.classList.add('dark');
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-[#F6F6F8] dark:bg-[#0B0C10] text-[#111216] dark:text-[#F4F5F7] antialiased selection:bg-[#E1306C] selection:text-white transition-colors duration-200">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

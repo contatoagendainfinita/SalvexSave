@@ -1,0 +1,1284 @@
+import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import type {
+  AppLocale,
+  AuthSessionResponse,
+  BatchExtractItemResult,
+  ExtractErrorPayload,
+  ExtractedMediaItem,
+  ExtractedPost,
+  MediaKind,
+  PublicAppConfig,
+  ThemePreference,
+} from './shared/types.ts';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+const INSTAGRAM_HOSTS = new Set([
+  'instagram.com',
+  'www.instagram.com',
+  'm.instagram.com',
+  'instagr.am',
+  'www.instagr.am',
+]);
+
+const SHORTCODE_PATH_RE =
+  /^\/(?:[A-Za-z0-9._-]+\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]{5,32})(?:\/|$)/;
+
+const EMBED_USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36';
+
+function parseEnvBool(raw: string | undefined, fallback: boolean): boolean {
+  if (!raw) return fallback;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+  if (normalized === 'false' || normalized === '0' || normalized === 'no') return false;
+  return fallback;
+}
+
+function parseEnvNumber(raw: string | undefined, fallback: number, min: number, max: number): number {
+  if (!raw) return fallback;
+  const parsed = Number(raw.trim());
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(parsed)));
+}
+
+function parseEnvHex(raw: string | undefined, fallback: string): string {
+  const trimmed = raw?.trim() || '';
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed : fallback;
+}
+
+function parseEnvLocale(raw: string | undefined): AppLocale {
+  const trimmed = raw?.trim().toLowerCase() || '';
+  if (trimmed === 'en' || trimmed.startsWith('en-')) return 'en';
+  if (trimmed === 'es' || trimmed.startsWith('es-')) return 'es';
+  return 'pt-BR';
+}
+
+function parseEnvTheme(raw: string | undefined): ThemePreference {
+  const trimmed = raw?.trim().toLowerCase() || '';
+  if (trimmed === 'dark') return 'dark';
+  if (trimmed === 'system') return 'system';
+  return 'light';
+}
+
+function sanitizeFilePrefix(raw: string | undefined): string {
+  const cleaned = (raw || 'riosave').trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
+  return cleaned || 'riosave';
+}
+
+function parseSafeExternalUrl(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Reject invalid URLs.
+  }
+  return '';
+}
+
+const DEFAULT_REFERENCE_URL = 'https://www.instagram.com/p/DgdoitLOb36/';
+
+const FILE_PREFIX = sanitizeFilePrefix(process.env.APP_FILE_PREFIX);
+const MAX_CACHE_ENTRIES = 600;
+const TOKEN_TTL_MS = parseEnvNumber(process.env.APP_TOKEN_TTL_MINUTES, 30, 5, 180) * 60 * 1000;
+const MAX_VIDEO_BYTES = parseEnvNumber(process.env.APP_MAX_VIDEO_MB, 180, 10, 500) * 1024 * 1024;
+const MAX_IMAGE_BYTES = parseEnvNumber(process.env.APP_MAX_IMAGE_MB, 20, 2, 100) * 1024 * 1024;
+const MAX_HTML_BYTES = 3 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 12_000;
+const STREAM_TIMEOUT_MS = 90_000;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const EXTRACT_RATE_LIMIT = parseEnvNumber(process.env.APP_RATE_LIMIT_EXTRACT, 30, 5, 300);
+const MEDIA_RATE_LIMIT = parseEnvNumber(process.env.APP_RATE_LIMIT_MEDIA, 120, 20, 600);
+const AUTH_RATE_LIMIT = 15;
+const MAX_BATCH_URLS = parseEnvNumber(process.env.APP_MAX_BATCH_URLS, 10, 2, 25);
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+const SESSION_SECRET =
+  process.env.APP_SESSION_SECRET && process.env.APP_SESSION_SECRET.trim().length >= 16
+    ? process.env.APP_SESSION_SECRET.trim()
+    : crypto.randomBytes(32).toString('hex');
+
+const CONFIGURED_ACCESS_KEY_HASHES: Buffer[] = (process.env.APP_ACCESS_KEYS || '')
+  .split(',')
+  .map((item) => item.trim())
+  .filter((item) => item.length >= 4 && item.length <= 64)
+  .map((key) => crypto.createHash('sha256').update(key).digest());
+
+const PUBLIC_APP_CONFIG: PublicAppConfig = {
+  appName: (process.env.APP_NAME || 'RioSave').trim().slice(0, 48) || 'RioSave',
+  tagline: (process.env.APP_TAGLINE || '').trim().slice(0, 140),
+  description: (process.env.APP_DESCRIPTION || '').trim().slice(0, 260),
+  filePrefix: FILE_PREFIX,
+  supportEmail: (() => {
+    const email = (process.env.APP_SUPPORT_EMAIL || '').trim().slice(0, 120);
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
+  })(),
+  supportWhatsapp: parseSafeExternalUrl(process.env.APP_SUPPORT_WHATSAPP),
+  supportUrl: parseSafeExternalUrl(process.env.APP_SUPPORT_URL),
+  footerNote: (process.env.APP_FOOTER_NOTE || '').trim().slice(0, 180),
+  defaultLang: parseEnvLocale(process.env.APP_DEFAULT_LANG),
+  defaultTheme: parseEnvTheme(process.env.APP_DEFAULT_THEME),
+  accentColor: parseEnvHex(process.env.APP_ACCENT_COLOR, '#E1306C'),
+  accentSecondary: parseEnvHex(process.env.APP_ACCENT_SECONDARY, '#8134AF'),
+  accentWarm: parseEnvHex(process.env.APP_ACCENT_WARM, '#F58529'),
+  referenceUrl: (() => {
+    const candidate = (process.env.APP_REFERENCE_URL || DEFAULT_REFERENCE_URL).trim();
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === 'https:' && INSTAGRAM_HOSTS.has(parsed.hostname.toLowerCase())) {
+        return parsed.toString();
+      }
+    } catch {
+      // Fall back to default reference URL.
+    }
+    return DEFAULT_REFERENCE_URL;
+  })(),
+  autoLoadReference: parseEnvBool(process.env.APP_AUTO_LOAD_REFERENCE, true),
+  showHistory: parseEnvBool(process.env.APP_SHOW_HISTORY, true),
+  showHowItWorks: parseEnvBool(process.env.APP_SHOW_HOW_IT_WORKS, true),
+  maxBatchUrls: MAX_BATCH_URLS,
+  proPlan: {
+    price: (process.env.APP_PRO_PRICE || '99').trim().slice(0, 16) || '99',
+    currency: (process.env.APP_PRO_CURRENCY || 'R$').trim().slice(0, 8) || 'R$',
+    billingPeriod: (process.env.APP_PRO_BILLING_PERIOD || '/mês').trim().slice(0, 20) || '/mês',
+    checkoutUrl: parseSafeExternalUrl(process.env.APP_CHECKOUT_URL),
+  },
+  freeAds: {
+    enabled: parseEnvBool(process.env.APP_FREE_ADS_ENABLED, true),
+    title: (process.env.APP_AD_BANNER_TITLE || '').trim().slice(0, 120),
+    text: (process.env.APP_AD_BANNER_TEXT || '').trim().slice(0, 220),
+    url: parseSafeExternalUrl(process.env.APP_AD_BANNER_URL),
+  },
+  accessKeyConfigured: CONFIGURED_ACCESS_KEY_HASHES.length > 0,
+};
+
+function verifyAccessKey(candidate: string): boolean {
+  const cleaned = candidate.trim();
+  if (!cleaned || cleaned.length > 64 || CONFIGURED_ACCESS_KEY_HASHES.length === 0) {
+    return false;
+  }
+  const digest = crypto.createHash('sha256').update(cleaned).digest();
+  let matched = false;
+  for (const storedHash of CONFIGURED_ACCESS_KEY_HASHES) {
+    if (storedHash.byteLength === digest.byteLength && crypto.timingSafeEqual(storedHash, digest)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+function createSignedSessionToken(): { token: string; expiresAt: number } {
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+  const payload = Buffer.from(JSON.stringify({ tier: 'pro', exp: expiresAt })).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return { token: `${payload}.${sig}`, expiresAt };
+}
+
+function verifyBearerSession(req: Request): { active: boolean; expiresAt: number | null } {
+  const auth = req.headers.authorization;
+  if (typeof auth !== 'string' || !auth.startsWith('Bearer ')) {
+    return { active: false, expiresAt: null };
+  }
+  const token = auth.slice(7).trim();
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0) return { active: false, expiresAt: null };
+  const payload = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!payload || !sig) return { active: false, expiresAt: null };
+
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(payload)
+    .digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.byteLength !== b.byteLength || !crypto.timingSafeEqual(a, b)) {
+    return { active: false, expiresAt: null };
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      tier?: string;
+      exp?: number;
+    };
+    if (parsed.tier === 'pro' && typeof parsed.exp === 'number' && parsed.exp > Date.now()) {
+      return { active: true, expiresAt: parsed.exp };
+    }
+  } catch {
+    return { active: false, expiresAt: null };
+  }
+  return { active: false, expiresAt: null };
+}
+
+interface CachedMedia {
+  url: string;
+  kind: MediaKind;
+  filename: string;
+  fallbackMime: string;
+  expiresAt: number;
+}
+
+interface ParsedInstagramInput {
+  shortcode: string;
+  pathType: 'p' | 'reel' | 'tv';
+  canonicalUrl: string;
+}
+
+interface EmbedNode {
+  __typename?: string;
+  is_video?: boolean;
+  shortcode?: string;
+  video_url?: string;
+  display_url?: string;
+  thumbnail_src?: string;
+  display_resources?: Array<{ src?: string; config_width?: number; config_height?: number }>;
+  thumbnail_resources?: Array<{ src?: string; config_width?: number; config_height?: number }>;
+  dimensions?: { width?: number; height?: number };
+  video_duration?: number;
+  video_view_count?: number;
+  accessibility_caption?: string;
+  product_type?: string;
+  edge_media_to_caption?: { edges?: Array<{ node?: { text?: string } }> };
+  edge_media_to_comment?: { count?: number };
+  edge_liked_by?: { count?: number };
+  edge_media_preview_like?: { count?: number };
+  edge_sidecar_to_children?: { edges?: Array<{ node?: EmbedNode }> };
+  clips_music_attribution_info?: {
+    artist_name?: string;
+    song_name?: string;
+  };
+  owner?: {
+    username?: string;
+    is_verified?: boolean;
+    profile_pic_url?: string;
+  };
+}
+
+const mediaCache = new Map<string, CachedMedia>();
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function pruneMediaCache(): void {
+  const now = Date.now();
+  for (const [key, entry] of mediaCache) {
+    if (entry.expiresAt <= now) {
+      mediaCache.delete(key);
+    }
+  }
+  while (mediaCache.size > MAX_CACHE_ENTRIES) {
+    const oldestKey = mediaCache.keys().next().value;
+    if (!oldestKey) break;
+    mediaCache.delete(oldestKey);
+  }
+}
+
+function registerMediaToken(
+  url: string,
+  kind: MediaKind,
+  filename: string,
+  fallbackMime: string
+): string {
+  pruneMediaCache();
+  const token = crypto.randomBytes(18).toString('base64url');
+  mediaCache.set(token, {
+    url,
+    kind,
+    filename: sanitizeFilename(filename),
+    fallbackMime,
+    expiresAt: Date.now() + TOKEN_TTL_MS,
+  });
+  return token;
+}
+
+function sanitizeFilename(input: string): string {
+  const cleaned = input.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80);
+  return cleaned || `${FILE_PREFIX}-media.mp4`;
+}
+
+function checkRateLimit(bucketPrefix: string, ip: string, limit: number): boolean {
+  const now = Date.now();
+  const key = `${bucketPrefix}:${ip}`;
+  const current = rateBuckets.get(key);
+  if (!current || current.resetAt <= now) {
+    if (rateBuckets.size > 2000) {
+      for (const [k, v] of rateBuckets) {
+        if (v.resetAt <= now) rateBuckets.delete(k);
+      }
+    }
+    rateBuckets.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+  if (current.count >= limit) {
+    return false;
+  }
+  current.count += 1;
+  return true;
+}
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const normalized = ip.trim().toLowerCase();
+  const mappedIpv4 = normalized.startsWith('::ffff:') ? normalized.slice(7) : null;
+  const target = mappedIpv4 && net.isIPv4(mappedIpv4) ? mappedIpv4 : normalized;
+
+  if (net.isIPv4(target)) {
+    const parts = target.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+      return true;
+    }
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 192 && b === 0) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+
+  if (net.isIPv6(target)) {
+    if (target === '::' || target === '::1') return true;
+    if (target.startsWith('fc') || target.startsWith('fd')) return true;
+    if (
+      target.startsWith('fe8') ||
+      target.startsWith('fe9') ||
+      target.startsWith('fea') ||
+      target.startsWith('feb')
+    ) {
+      return true;
+    }
+    if (target.startsWith('ff')) return true;
+    return false;
+  }
+
+  return true;
+}
+
+function isAllowedInstagramCdnHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (lower.endsWith('.cdninstagram.com') || lower === 'cdninstagram.com') return true;
+  if (lower.endsWith('.fbcdn.net') || lower === 'fbcdn.net') return true;
+  return false;
+}
+
+async function assertSafeCdnUrl(rawUrl: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('INVALID_CDN_URL');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('INVALID_CDN_PROTOCOL');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('INVALID_CDN_CREDENTIALS');
+  }
+  if (parsed.port && parsed.port !== '443') {
+    throw new Error('INVALID_CDN_PORT');
+  }
+  if (!isAllowedInstagramCdnHost(parsed.hostname)) {
+    throw new Error('DISALLOWED_CDN_HOST');
+  }
+
+  if (net.isIP(parsed.hostname)) {
+    if (isPrivateOrReservedIp(parsed.hostname)) {
+      throw new Error('BLOCKED_IP');
+    }
+  } else {
+    const records = await dns.lookup(parsed.hostname, { all: true });
+    if (records.length === 0 || records.some((r) => isPrivateOrReservedIp(r.address))) {
+      throw new Error('BLOCKED_IP');
+    }
+  }
+  return parsed;
+}
+
+async function fetchSafeCdn(
+  rawUrl: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<globalThis.Response> {
+  let currentUrl = rawUrl;
+  for (let hop = 0; hop <= 2; hop += 1) {
+    const safeUrl = await assertSafeCdnUrl(currentUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(safeUrl.toString(), {
+        ...init,
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location || hop === 2) {
+          throw new Error('TOO_MANY_REDIRECTS');
+        }
+        currentUrl = new URL(location, safeUrl).toString();
+        continue;
+      }
+      return response;
+    } catch (err) {
+      clearTimeout(timer);
+      throw err;
+    }
+  }
+  throw new Error('TOO_MANY_REDIRECTS');
+}
+
+function parseInstagramInput(rawInput: string): ParsedInstagramInput | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed || trimmed.length > 1000) return null;
+
+  let candidate = trimmed;
+  if (!/^https?:\/\//i.test(candidate)) {
+    if (/^(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\//i.test(candidate)) {
+      candidate = `https://${candidate}`;
+    } else if (/^[A-Za-z0-9_-]{8,20}$/.test(candidate)) {
+      return {
+        shortcode: candidate,
+        pathType: 'p',
+        canonicalUrl: `https://www.instagram.com/p/${candidate}/`,
+      };
+    } else {
+      return null;
+    }
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  if (!INSTAGRAM_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+
+  const match = SHORTCODE_PATH_RE.exec(parsed.pathname);
+  if (!match) return null;
+
+  const rawType = match[1].toLowerCase();
+  const shortcode = match[2];
+  const pathType: 'p' | 'reel' | 'tv' =
+    rawType === 'reel' || rawType === 'reels'
+      ? 'reel'
+      : rawType === 'tv'
+        ? 'tv'
+        : 'p';
+
+  return {
+    shortcode,
+    pathType,
+    canonicalUrl: `https://www.instagram.com/${pathType}/${shortcode}/`,
+  };
+}
+
+function extractContextJsonFromHtml(html: string): {
+  context?: { copyright_blocked?: boolean; type?: string };
+  gql_data?: { shortcode_media?: EmbedNode };
+} | null {
+  const marker = '"contextJSON":';
+  let searchPos = 0;
+
+  while (searchPos < html.length) {
+    const idx = html.indexOf(marker, searchPos);
+    if (idx === -1) break;
+    let cursor = idx + marker.length;
+    while (cursor < html.length && html[cursor] === ' ') cursor += 1;
+
+    if (html[cursor] === '"') {
+      let literal = '';
+      cursor += 1;
+      let closed = false;
+      while (cursor < html.length) {
+        const ch = html[cursor];
+        if (ch === '\\' && cursor + 1 < html.length) {
+          literal += ch + html[cursor + 1];
+          cursor += 2;
+        } else if (ch === '"') {
+          closed = true;
+          break;
+        } else {
+          literal += ch;
+          cursor += 1;
+        }
+      }
+      if (closed && literal.length > 2) {
+        try {
+          const decodedString = JSON.parse(`"${literal}"`) as string;
+          const parsed = JSON.parse(decodedString) as {
+            context?: { copyright_blocked?: boolean; type?: string };
+            gql_data?: { shortcode_media?: EmbedNode };
+          };
+          if (parsed && (parsed.gql_data || parsed.context)) {
+            return parsed;
+          }
+        } catch {
+          // Continue checking if another contextJSON marker appears.
+        }
+      }
+    }
+    searchPos = idx + marker.length;
+  }
+
+  return null;
+}
+
+function pickBestResourceUrl(
+  primaryUrl: string | undefined,
+  resources: Array<{ src?: string; config_width?: number }> | undefined
+): string | null {
+  if (resources && resources.length > 0) {
+    let best: { src: string; width: number } | null = null;
+    for (const item of resources) {
+      if (item.src && isSafeHttpsCdnCandidate(item.src)) {
+        const w = item.config_width ?? 0;
+        if (!best || w > best.width) {
+          best = { src: item.src, width: w };
+        }
+      }
+    }
+    if (best) return best.src;
+  }
+  if (primaryUrl && isSafeHttpsCdnCandidate(primaryUrl)) {
+    return primaryUrl;
+  }
+  return null;
+}
+
+function isSafeHttpsCdnCandidate(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && isAllowedInstagramCdnHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+async function fetchMediaContentLength(url: string): Promise<number | null> {
+  try {
+    const response = await fetchSafeCdn(
+      url,
+      {
+        method: 'HEAD',
+        headers: { 'User-Agent': EMBED_USER_AGENT },
+      },
+      6000
+    );
+    if (!response.ok) return null;
+    const rawLength = response.headers.get('content-length');
+    if (!rawLength) return null;
+    const parsed = Number(rawLength);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readBoundedText(response: globalThis.Response, maxBytes: number): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error('RESPONSE_TOO_LARGE');
+      }
+      chunks.push(value);
+    }
+  }
+
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
+}
+
+async function fetchEmbedHtml(shortcode: string, variant: 'embed' | 'captioned'): Promise<{
+  status: number;
+  html: string;
+}> {
+  const safeShortcode = encodeURIComponent(shortcode);
+  const url =
+    variant === 'captioned'
+      ? `https://www.instagram.com/p/${safeShortcode}/embed/captioned/`
+      : `https://www.instagram.com/p/${safeShortcode}/embed/`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: {
+        'User-Agent': EMBED_USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+      signal: controller.signal,
+    });
+    const html = await readBoundedText(response, MAX_HTML_BYTES);
+    return { status: response.status, html };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function extractFallbackVideoAndThumbFromHtml(html: string): {
+  videoUrl: string | null;
+  thumbUrl: string | null;
+} {
+  let videoUrl: string | null = null;
+  const unescapedMp4 = html.match(/https?:\\?\/\\?\/[^"'<>\s]*?\.mp4[^"'<>\s]*/i);
+  if (unescapedMp4) {
+    const cleaned = unescapedMp4[0]
+      .replace(/\\\//g, '/')
+      .replace(/\\u0026/g, '&')
+      .replace(/&amp;/g, '&');
+    if (isSafeHttpsCdnCandidate(cleaned)) {
+      videoUrl = cleaned;
+    }
+  }
+
+  let thumbUrl: string | null = null;
+  const imgMatches = html.matchAll(/<img[^>]+src="([^"]+)"[^>]*>/gi);
+  for (const m of imgMatches) {
+    const src = m[1].replace(/&amp;/g, '&');
+    if (isSafeHttpsCdnCandidate(src) && src.includes('t51.') && !src.includes('t51.82787-19')) {
+      thumbUrl = src;
+      break;
+    }
+  }
+
+  return { videoUrl, thumbUrl };
+}
+
+async function buildExtractedPost(
+  input: ParsedInstagramInput,
+  sm: EmbedNode
+): Promise<ExtractedPost | null> {
+  const sidecarEdges = sm.edge_sidecar_to_children?.edges ?? [];
+  const rawNodes: EmbedNode[] =
+    sidecarEdges.length > 0
+      ? sidecarEdges.map((edge) => edge.node).filter((n): n is EmbedNode => Boolean(n))
+      : [sm];
+
+  const itemsWithUrls: Array<{
+    index: number;
+    kind: MediaKind;
+    mediaUrl: string;
+    thumbUrl: string | null;
+    width: number | null;
+    height: number | null;
+    durationSec: number | null;
+    altText: string | null;
+    filename: string;
+    mimeType: string;
+  }> = [];
+
+  for (let i = 0; i < rawNodes.length; i += 1) {
+    const node = rawNodes[i];
+    const isVideo = Boolean(node.is_video && node.video_url);
+    const suffix = rawNodes.length > 1 ? `-${i + 1}` : '';
+
+    if (isVideo && node.video_url && isSafeHttpsCdnCandidate(node.video_url)) {
+      const thumbUrl = pickBestResourceUrl(
+        node.display_url || node.thumbnail_src,
+        node.display_resources || node.thumbnail_resources
+      );
+      itemsWithUrls.push({
+        index: i,
+        kind: 'video',
+        mediaUrl: node.video_url,
+        thumbUrl,
+        width: node.dimensions?.width ?? null,
+        height: node.dimensions?.height ?? null,
+        durationSec:
+          typeof node.video_duration === 'number' && Number.isFinite(node.video_duration)
+            ? node.video_duration
+            : null,
+        altText: node.accessibility_caption || null,
+        filename: `${FILE_PREFIX}-${input.shortcode}${suffix}.mp4`,
+        mimeType: 'video/mp4',
+      });
+    } else {
+      const imageUrl = pickBestResourceUrl(
+        node.display_url || node.thumbnail_src,
+        node.display_resources || node.thumbnail_resources
+      );
+      if (!imageUrl) continue;
+      itemsWithUrls.push({
+        index: i,
+        kind: 'image',
+        mediaUrl: imageUrl,
+        thumbUrl: imageUrl,
+        width: node.dimensions?.width ?? null,
+        height: node.dimensions?.height ?? null,
+        durationSec: null,
+        altText: node.accessibility_caption || null,
+        filename: `${FILE_PREFIX}-${input.shortcode}${suffix}.jpg`,
+        mimeType: 'image/jpeg',
+      });
+    }
+  }
+
+  if (itemsWithUrls.length === 0) return null;
+
+  const sizes = await Promise.all(
+    itemsWithUrls.map((item) => fetchMediaContentLength(item.mediaUrl))
+  );
+
+  const items: ExtractedMediaItem[] = itemsWithUrls.map((item, idx) => {
+    const mediaToken = registerMediaToken(
+      item.mediaUrl,
+      item.kind,
+      item.filename,
+      item.mimeType
+    );
+    const thumbnailToken = item.thumbUrl
+      ? registerMediaToken(
+          item.thumbUrl,
+          'image',
+          `${FILE_PREFIX}-${input.shortcode}${rawNodes.length > 1 ? `-${idx + 1}` : ''}-capa.jpg`,
+          'image/jpeg'
+        )
+      : null;
+
+    return {
+      index: item.index,
+      kind: item.kind,
+      mediaToken,
+      thumbnailToken,
+      width: item.width,
+      height: item.height,
+      durationSec: item.durationSec,
+      fileSizeBytes: sizes[idx],
+      mimeType: item.mimeType,
+      filename: item.filename,
+      altText: item.altText,
+    };
+  });
+
+  const avatarUrl =
+    sm.owner?.profile_pic_url && isSafeHttpsCdnCandidate(sm.owner.profile_pic_url)
+      ? sm.owner.profile_pic_url
+      : null;
+  const avatarToken = avatarUrl
+    ? registerMediaToken(avatarUrl, 'image', `avatar-${input.shortcode}.jpg`, 'image/jpeg')
+    : null;
+
+  const caption = sm.edge_media_to_caption?.edges?.[0]?.node?.text?.trim() ?? '';
+  const likesRaw = sm.edge_liked_by?.count ?? sm.edge_media_preview_like?.count;
+  const likesCount = typeof likesRaw === 'number' && Number.isFinite(likesRaw) ? likesRaw : null;
+  const viewsCount =
+    typeof sm.video_view_count === 'number' && Number.isFinite(sm.video_view_count)
+      ? sm.video_view_count
+      : null;
+  const commentsCount =
+    typeof sm.edge_media_to_comment?.count === 'number' &&
+    Number.isFinite(sm.edge_media_to_comment.count)
+      ? sm.edge_media_to_comment.count
+      : null;
+
+  const isCarousel = items.length > 1 || sm.__typename === 'GraphSidecar';
+  const postType: ExtractedPost['postType'] = isCarousel
+    ? 'carousel'
+    : items[0].kind === 'video'
+      ? sm.product_type === 'clips' || input.pathType === 'reel'
+        ? 'reel'
+        : 'video'
+      : 'photo';
+
+  const artistName = sm.clips_music_attribution_info?.artist_name?.trim() || '';
+  const songName = sm.clips_music_attribution_info?.song_name?.trim() || '';
+
+  return {
+    shortcode: input.shortcode,
+    canonicalUrl: input.canonicalUrl,
+    postType,
+    caption,
+    author: {
+      username: sm.owner?.username?.trim() || 'instagram',
+      isVerified: Boolean(sm.owner?.is_verified),
+      avatarToken,
+    },
+    likesCount,
+    viewsCount,
+    commentsCount,
+    musicAttribution: artistName || songName ? { artistName, songName } : null,
+    items,
+    fetchedAt: Date.now(),
+  };
+}
+
+function sendExtractError(res: Response, status: number, payload: ExtractErrorPayload): void {
+  res.status(status).json(payload);
+}
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '16kb' }));
+
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({ ok: true });
+});
+
+app.get('/api/config', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(PUBLIC_APP_CONFIG);
+});
+
+async function extractInstagramPost(
+  rawUrl: string
+): Promise<{ status: 200; post: ExtractedPost } | { status: number; error: ExtractErrorPayload }> {
+  const parsed = parseInstagramInput(rawUrl);
+  if (!parsed) {
+    return {
+      status: 400,
+      error: {
+        error:
+          'Link inválido. Cole a URL completa de um vídeo, Reel ou publicação pública do Instagram (ex.: https://www.instagram.com/p/DgdoitLOb36/).',
+        code: 'INVALID_URL',
+      },
+    };
+  }
+
+  try {
+    let { status, html } = await fetchEmbedHtml(parsed.shortcode, 'embed');
+    if (status === 429) {
+      return {
+        status: 429,
+        error: {
+          error: 'O Instagram limitou temporariamente as consultas. Tente novamente em instantes.',
+          code: 'RATE_LIMITED',
+          canonicalUrl: parsed.canonicalUrl,
+        },
+      };
+    }
+
+    let contextData = extractContextJsonFromHtml(html);
+
+    if (!contextData?.gql_data?.shortcode_media) {
+      const retry = await fetchEmbedHtml(parsed.shortcode, 'captioned');
+      if (retry.status === 200) {
+        status = retry.status;
+        html = retry.html;
+        contextData = extractContextJsonFromHtml(html);
+      }
+    }
+
+    if (contextData?.context?.copyright_blocked) {
+      return {
+        status: 403,
+        error: {
+          error:
+            'Este conteúdo possui restrição de direitos autorais no Instagram e não está disponível para download.',
+          code: 'PRIVATE_OR_RESTRICTED',
+          canonicalUrl: parsed.canonicalUrl,
+        },
+      };
+    }
+
+    const shortcodeMedia = contextData?.gql_data?.shortcode_media;
+    if (shortcodeMedia) {
+      const extracted = await buildExtractedPost(parsed, shortcodeMedia);
+      if (extracted) {
+        return { status: 200, post: extracted };
+      }
+    }
+
+    const fallback = extractFallbackVideoAndThumbFromHtml(html);
+    if (fallback.videoUrl) {
+      const sizeBytes = await fetchMediaContentLength(fallback.videoUrl);
+      const mediaToken = registerMediaToken(
+        fallback.videoUrl,
+        'video',
+        `${FILE_PREFIX}-${parsed.shortcode}.mp4`,
+        'video/mp4'
+      );
+      const thumbnailToken = fallback.thumbUrl
+        ? registerMediaToken(
+            fallback.thumbUrl,
+            'image',
+            `${FILE_PREFIX}-${parsed.shortcode}-capa.jpg`,
+            'image/jpeg'
+          )
+        : null;
+
+      return {
+        status: 200,
+        post: {
+          shortcode: parsed.shortcode,
+          canonicalUrl: parsed.canonicalUrl,
+          postType: parsed.pathType === 'reel' ? 'reel' : 'video',
+          caption: '',
+          author: { username: 'instagram', isVerified: false, avatarToken: null },
+          likesCount: null,
+          viewsCount: null,
+          commentsCount: null,
+          musicAttribution: null,
+          items: [
+            {
+              index: 0,
+              kind: 'video',
+              mediaToken,
+              thumbnailToken,
+              width: null,
+              height: null,
+              durationSec: null,
+              fileSizeBytes: sizeBytes,
+              mimeType: 'video/mp4',
+              filename: `${FILE_PREFIX}-${parsed.shortcode}.mp4`,
+              altText: null,
+            },
+          ],
+          fetchedAt: Date.now(),
+        },
+      };
+    }
+
+    if (html.includes('The link to this photo or video may be broken') || status === 404) {
+      return {
+        status: 404,
+        error: {
+          error: 'Publicação não encontrada. O link pode estar incorreto ou ter sido excluído.',
+          code: 'NOT_FOUND',
+          canonicalUrl: parsed.canonicalUrl,
+        },
+      };
+    }
+
+    return {
+      status: 403,
+      error: {
+        error:
+          'Não foi possível acessar esta mídia. Verifique se o perfil e a publicação são públicos.',
+        code: 'PRIVATE_OR_RESTRICTED',
+        canonicalUrl: parsed.canonicalUrl,
+      },
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'UNKNOWN';
+    if (message.includes('abort')) {
+      return {
+        status: 504,
+        error: {
+          error: 'O Instagram demorou demais para responder. Tente novamente.',
+          code: 'UPSTREAM_ERROR',
+          canonicalUrl: parsed.canonicalUrl,
+        },
+      };
+    }
+    return {
+      status: 502,
+      error: {
+        error: 'Erro temporário ao buscar os dados da publicação. Tente novamente em instantes.',
+        code: 'UPSTREAM_ERROR',
+        canonicalUrl: parsed.canonicalUrl,
+      },
+    };
+  }
+}
+
+app.get('/api/auth/session', (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const session = verifyBearerSession(req);
+  const body: AuthSessionResponse = {
+    active: session.active,
+    tier: session.active ? 'pro' : 'free',
+    expiresAt: session.expiresAt,
+  };
+  res.json(body);
+});
+
+app.post('/api/auth/verify-key', (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit('auth', ip, AUTH_RATE_LIMIT)) {
+    res.status(429).json({
+      error: 'Muitas tentativas de chave. Aguarde um minuto e tente novamente.',
+    });
+    return;
+  }
+
+  const key = typeof req.body?.key === 'string' ? req.body.key : '';
+  if (!verifyAccessKey(key)) {
+    res.status(401).json({
+      error: 'Chave de acesso inválida.',
+    });
+    return;
+  }
+
+  const session = createSignedSessionToken();
+  res.json({
+    ok: true,
+    tier: 'pro',
+    token: session.token,
+    expiresAt: session.expiresAt,
+  });
+});
+
+app.post('/api/extract', async (req: Request, res: Response) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit('extract', ip, EXTRACT_RATE_LIMIT)) {
+    sendExtractError(res, 429, {
+      error: 'Muitas tentativas em sequência. Aguarde alguns segundos e tente novamente.',
+      code: 'RATE_LIMITED',
+    });
+    return;
+  }
+
+  const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
+  const result = await extractInstagramPost(rawUrl);
+  if ('post' in result) {
+    res.json(result.post);
+  } else {
+    sendExtractError(res, result.status, result.error);
+  }
+});
+
+app.post('/api/extract/batch', async (req: Request, res: Response) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit('extract', ip, EXTRACT_RATE_LIMIT)) {
+    res.status(429).json({
+      error: 'Muitas tentativas em sequência. Aguarde alguns segundos e tente novamente.',
+    });
+    return;
+  }
+
+  const session = verifyBearerSession(req);
+  if (!session.active) {
+    res.status(403).json({
+      error: 'O download em lote está disponível no plano Pro ou com chave de acesso ativa.',
+    });
+    return;
+  }
+
+  const rawUrls: unknown = req.body?.urls;
+  if (!Array.isArray(rawUrls) || rawUrls.length === 0) {
+    res.status(400).json({ error: 'Envie pelo menos um link válido do Instagram.' });
+    return;
+  }
+
+  const uniqueUrls = Array.from(
+    new Set(
+      rawUrls
+        .filter((u): u is string => typeof u === 'string')
+        .map((u) => u.trim())
+        .filter((u) => u.length > 0)
+    )
+  ).slice(0, MAX_BATCH_URLS);
+
+  const results: BatchExtractItemResult[] = [];
+  for (const inputUrl of uniqueUrls) {
+    const resItem = await extractInstagramPost(inputUrl);
+    if ('post' in resItem) {
+      results.push({ inputUrl, ok: true, post: resItem.post });
+    } else {
+      results.push({ inputUrl, ok: false, error: resItem.error });
+    }
+  }
+
+  res.json({ results });
+});
+
+async function handleMediaProxy(req: Request, res: Response, imageOnly: boolean): Promise<void> {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit('media', ip, MEDIA_RATE_LIMIT)) {
+    res.status(429).json({ error: 'Limite temporário de requisições atingido.' });
+    return;
+  }
+
+  const rawToken = req.params.token;
+  const token = Array.isArray(rawToken) ? rawToken[0] : rawToken;
+  if (!token || !/^[A-Za-z0-9_-]{16,48}$/.test(token)) {
+    res.status(400).json({ error: 'Identificador de mídia inválido.' });
+    return;
+  }
+
+  pruneMediaCache();
+  const cached = mediaCache.get(token);
+  if (!cached) {
+    res.status(404).json({ error: 'Link temporário expirado. Busque o vídeo novamente.' });
+    return;
+  }
+
+  if (imageOnly && cached.kind !== 'image') {
+    res.status(400).json({ error: 'Tipo de mídia inválido.' });
+    return;
+  }
+
+  const inline = imageOnly || req.query.inline === '1';
+  const headers: Record<string, string> = {
+    'User-Agent': EMBED_USER_AGENT,
+  };
+
+  const rangeHeader = req.headers.range;
+  if (!imageOnly && inline && typeof rangeHeader === 'string' && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+    headers.Range = rangeHeader;
+  }
+
+  try {
+    const upstream = await fetchSafeCdn(cached.url, { method: 'GET', headers }, STREAM_TIMEOUT_MS);
+    if (!upstream.ok && upstream.status !== 206) {
+      res.status(upstream.status === 404 ? 404 : 502).json({
+        error: 'O servidor de mídia do Instagram recusou a transferência. Busque o link novamente.',
+      });
+      return;
+    }
+
+    const rawContentType = (upstream.headers.get('content-type') || cached.fallbackMime)
+      .split(';')[0]
+      .trim()
+      .toLowerCase();
+
+    const validType = imageOnly
+      ? rawContentType.startsWith('image/')
+      : rawContentType.startsWith('video/') || rawContentType.startsWith('image/');
+
+    if (!validType) {
+      res.status(502).json({ error: 'Formato de arquivo inesperado recebido do servidor.' });
+      return;
+    }
+
+    const maxBytes = cached.kind === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+    const rawLength = upstream.headers.get('content-length');
+    const contentLength = rawLength ? Number(rawLength) : null;
+    if (contentLength && contentLength > maxBytes) {
+      res.status(413).json({ error: 'Arquivo excede o limite suportado para download direto.' });
+      return;
+    }
+
+    res.status(upstream.status === 206 ? 206 : 200);
+    res.setHeader('Content-Type', rawContentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader(
+      'Cache-Control',
+      imageOnly ? 'private, max-age=1800' : inline ? 'private, max-age=600' : 'no-store'
+    );
+
+    if (rawLength && Number.isFinite(contentLength)) {
+      res.setHeader('Content-Length', rawLength);
+    }
+
+    const acceptRanges = upstream.headers.get('accept-ranges');
+    if (acceptRanges && inline && !imageOnly) {
+      res.setHeader('Accept-Ranges', acceptRanges);
+    }
+    const contentRange = upstream.headers.get('content-range');
+    if (contentRange && upstream.status === 206) {
+      res.setHeader('Content-Range', contentRange);
+    }
+
+    if (!inline) {
+      res.setHeader('Content-Disposition', `attachment; filename="${cached.filename}"`);
+    } else {
+      res.setHeader('Content-Disposition', `inline; filename="${cached.filename}"`);
+    }
+
+    if (!upstream.body) {
+      res.end();
+      return;
+    }
+
+    const nodeStream = Readable.fromWeb(upstream.body as unknown as NodeReadableStream);
+    let transferred = 0;
+
+    nodeStream.on('data', (chunk: Buffer) => {
+      transferred += chunk.byteLength;
+      if (transferred > maxBytes) {
+        nodeStream.destroy(new Error('STREAM_LIMIT_EXCEEDED'));
+      }
+    });
+
+    nodeStream.on('error', () => {
+      if (!res.headersSent) {
+        res.status(502).end();
+      } else {
+        res.destroy();
+      }
+    });
+
+    req.on('close', () => {
+      if (!res.writableEnded) {
+        nodeStream.destroy();
+      }
+    });
+
+    nodeStream.pipe(res);
+  } catch {
+    if (!res.headersSent) {
+      res.status(502).json({ error: 'Falha ao transferir o arquivo de mídia.' });
+    } else {
+      res.destroy();
+    }
+  }
+}
+
+app.get('/api/media/:token', (req: Request, res: Response) => {
+  void handleMediaProxy(req, res, false);
+});
+
+app.get('/api/thumb/:token', (req: Request, res: Response) => {
+  void handleMediaProxy(req, res, true);
+});
+
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'Rota não encontrada.' });
+});
+
+async function startServer(): Promise<void> {
+  if (!IS_PRODUCTION) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req: Request, res: Response) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`${PUBLIC_APP_CONFIG.appName} server listening on http://localhost:${PORT}`);
+  });
+}
+
+void startServer();

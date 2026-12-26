@@ -1,0 +1,6 @@
+{
+  "name": "ReelSave",
+  "description": "Baixe vídeos e Reels públicos do Instagram em alta qualidade, sem anúncios e sem pop-ups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
