@@ -2,6 +2,7 @@ export type MediaKind = 'video' | 'image';
 export type AppLocale = 'pt-BR' | 'en' | 'es';
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type AppView = 'home' | 'downloader' | 'batch' | 'history' | 'guide';
+export type DownloaderTab = 'post' | 'profile' | 'stories';
 
 export interface PublicAppConfig {
   appName: string;
@@ -18,14 +19,18 @@ export interface PublicAppConfig {
   accentSecondary: string;
   accentWarm: string;
   referenceUrl: string;
+  referenceProfile: string;
   autoLoadReference: boolean;
   showHistory: boolean;
   showHowItWorks: boolean;
   maxBatchUrls: number;
   proPlan: {
     price: string;
+    originalPrice: string;
     currency: string;
     billingPeriod: string;
+    launchOfferLabel: string;
+    launchUrgencyText: string;
     checkoutUrl: string;
   };
   freeAds: {
@@ -87,12 +92,41 @@ export interface ExtractedPost {
   fetchedAt: number;
 }
 
+export interface ProfileRecentPost {
+  shortcode: string;
+  canonicalUrl: string;
+  isVideo: boolean;
+  thumbnailToken: string | null;
+  captionPreview: string;
+  likesCount: number | null;
+  commentsCount: number | null;
+  width: number | null;
+  height: number | null;
+}
+
+export interface ExtractedProfile {
+  username: string;
+  fullName: string;
+  isVerified: boolean;
+  followersCount: number | null;
+  postsCount: number | null;
+  hasPublicStory: boolean;
+  canonicalUrl: string;
+  avatarToken: string | null;
+  avatarFilename: string;
+  avatarSizeBytes: number | null;
+  recentPosts: ProfileRecentPost[];
+  fetchedAt: number;
+}
+
 export interface ExtractErrorPayload {
   error: string;
   code:
     | 'INVALID_URL'
     | 'NOT_FOUND'
     | 'PRIVATE_OR_RESTRICTED'
+    | 'COPYRIGHT_RESTRICTED'
+    | 'STORIES_REQUIRE_LOGIN'
     | 'RATE_LIMITED'
     | 'UPSTREAM_ERROR';
   canonicalUrl?: string;

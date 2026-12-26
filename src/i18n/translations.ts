@@ -79,6 +79,9 @@ export interface Translations {
     faqTitle: string;
     faqSubtitle: string;
     faqs: Array<{ q: string; a: string }>;
+    launchOfferLabel: string;
+    launchUrgencyText: string;
+    fromPricePrefix: string;
   };
   legal: {
     disclaimerLink: string;
@@ -118,6 +121,48 @@ export interface Translations {
     emptyNotice: string;
     downloadOne: string;
     limitNote: (count: number, max: number) => string;
+    fetchingItem: (current: number, total: number) => string;
+    sessionExpiredTitle: string;
+    sessionExpiredSubtitle: string;
+    sessionExpiredCta: string;
+  };
+  downloader: {
+    tabPost: string;
+    tabProfile: string;
+    tabStories: string;
+    profileHeadline: string;
+    profileSubtitle: string;
+    profilePlaceholder: string;
+    profileSubmit: string;
+    profileLoading: string;
+    profileReferenceLabel: string;
+    profileSupportedFormats: string;
+    profileEmptyError: string;
+    storiesHeadline: string;
+    storiesSubtitle: string;
+    storiesPlaceholder: string;
+    storiesSubmit: string;
+    storiesNoticeTitle: string;
+    storiesNoticeBody: string;
+    storiesOpenInstagram: string;
+    storiesEmptyError: string;
+  };
+  profile: {
+    followers: string;
+    posts: string;
+    downloadAvatar: string;
+    downloadingAvatar: string;
+    avatarSaved: string;
+    avatarFailed: string;
+    viewProfileOnInstagram: string;
+    recentPostsTitle: string;
+    recentPostsSubtitle: string;
+    openPost: string;
+    videoLabel: string;
+    photoLabel: string;
+    publicStoryTitle: string;
+    publicStoryNote: string;
+    noRecentPosts: string;
   };
   hero: {
     headline: string;
@@ -277,9 +322,9 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
     },
     sales: {
       eyebrow: 'iOS, Android, Tablet e Desktop',
-      headline: 'Baixe vídeos do Instagram em qualidade original, sem complicação.',
+      headline: 'Baixe Reels, vídeos e fotos do Instagram em HD — em 1 clique.',
       subtitle:
-        'Salve Reels, vídeos, fotos e carrosséis públicos direto no seu dispositivo. Use grátis com anúncios ou libere a experiência completa sem anúncios e com download em lote.',
+        'Salve vídeos, carrosséis e fotos de perfil em qualidade original, sem marca d’água e direto no navegador. Comece grátis ou ative o Pro sem anúncios e com download em lote.',
       ctaFree: 'Usar grátis agora',
       ctaPro: 'Assinar plano Pro',
       ctaOpenApp: 'Abrir downloader',
@@ -289,20 +334,20 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
         'Pensado para criadores, social media e quem precisa baixar vídeos limpos todos os dias.',
       benefits: [
         {
-          title: 'Qualidade original em MP4',
+          title: 'Qualidade original em MP4 e JPG',
           body: 'Baixa o arquivo real publicado no Instagram, preservando nitidez, áudio e proporção sem marca d’água.',
         },
         {
           title: 'Download em lote (Pro)',
-          body: 'Cole vários links de uma só vez, confira a prévia e baixe todos em sequência com barra de progresso.',
+          body: 'Cole vários links de uma só vez, acompanhe cada item em tempo real e baixe em fila automática.',
+        },
+        {
+          title: 'Reels, fotos e foto de perfil HD',
+          body: 'Baixe Reels, vídeos, fotos, carrosséis e a foto de perfil em alta resolução direto de contas públicas.',
         },
         {
           title: '100% responsivo',
           body: 'Interface adaptada para celular (iOS e Android), tablet e computador com navegação rápida por menu lateral.',
-        },
-        {
-          title: 'Prévia antes de salvar',
-          body: 'Assista ao vídeo, veja resolução, duração e tamanho em MB antes de iniciar a transferência.',
         },
         {
           title: 'Sem anúncios no Pro',
@@ -363,6 +408,7 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
         { label: 'Qualidade original (MP4 / JPG)', free: 'Incluído', pro: 'Incluído' },
         { label: 'Sem marca d’água', free: 'Incluído', pro: 'Incluído' },
         { label: 'Reels, vídeos, fotos e carrosséis', free: 'Incluído', pro: 'Incluído' },
+        { label: 'Foto de perfil HD e publicações recentes', free: 'Incluído', pro: 'Incluído' },
         { label: 'Experiência sem anúncios', free: 'Com anúncios', pro: '100% sem anúncios' },
         { label: 'Download em lote (vários links)', free: '1 por vez', pro: 'Fila automática' },
         { label: 'Histórico local com busca e filtros', free: 'Básico', pro: 'Completo' },
@@ -396,7 +442,15 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
           q: 'Posso cancelar quando quiser?',
           a: 'Sim. Não há fidelidade: você gerencia sua assinatura diretamente com o suporte ou pelo link de pagamento.',
         },
+        {
+          q: 'O aplicativo baixa Stories e Destaques?',
+          a: 'O Instagram exige login na conta para exibir Stories e Destaques, por isso não acessamos essas mídias privadas sem autenticação. Você pode baixar livremente Reels, vídeos, fotos, carrosséis e a foto de perfil HD de qualquer conta pública.',
+        },
       ],
+      launchOfferLabel: 'Preço especial de lançamento por tempo limitado',
+      launchUrgencyText:
+        'Valor promocional válido apenas para os primeiros assinantes. O preço pode ser reajustado em breve.',
+      fromPricePrefix: 'De',
     },
     legal: {
       disclaimerLink: 'Aviso legal',
@@ -461,6 +515,53 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       emptyNotice: 'Cole pelo menos um link válido do Instagram (um por linha).',
       downloadOne: 'Baixar',
       limitNote: (count, max) => `${count} / ${max} links`,
+      fetchingItem: (current, total) => `Buscando ${current} de ${total}...`,
+      sessionExpiredTitle: 'Sua sessão Pro expirou',
+      sessionExpiredSubtitle:
+        'Por segurança, reative sua chave de acesso para continuar usando o download em lote.',
+      sessionExpiredCta: 'Reativar chave de acesso',
+    },
+    downloader: {
+      tabPost: 'Publicação / Reel',
+      tabProfile: 'Foto de perfil',
+      tabStories: 'Stories e Destaques',
+      profileHeadline: 'Baixar foto de perfil HD',
+      profileSubtitle:
+        'Informe o @usuário ou link de um perfil público para salvar a foto em alta qualidade e baixar publicações recentes.',
+      profilePlaceholder: 'https://www.instagram.com/usuario/ ou @usuario',
+      profileSubmit: 'Buscar perfil',
+      profileLoading: 'Buscando perfil...',
+      profileReferenceLabel: 'Perfil de exemplo:',
+      profileSupportedFormats: 'Foto de perfil HD + 6 publicações públicas recentes',
+      profileEmptyError: 'Informe o link de um perfil ou @usuário público do Instagram.',
+      storiesHeadline: 'Stories e Destaques',
+      storiesSubtitle:
+        'Cole um link de Story, Destaque ou @usuário para conferir o perfil público relacionado.',
+      storiesPlaceholder: 'https://www.instagram.com/stories/usuario/ ou @usuario',
+      storiesSubmit: 'Consultar perfil',
+      storiesNoticeTitle: 'Stories e Destaques exigem login no Instagram',
+      storiesNoticeBody:
+        'Por limitação do próprio Instagram, Stories e Destaques ativos só podem ser acessados por quem está conectado na conta. Quando você informa um perfil público, carregamos abaixo a foto de perfil HD e as publicações públicas recentes para download.',
+      storiesOpenInstagram: 'Abrir Stories no Instagram',
+      storiesEmptyError: 'Informe o link de um Story, Destaque ou @usuário.',
+    },
+    profile: {
+      followers: 'seguidores',
+      posts: 'publicações',
+      downloadAvatar: 'Baixar foto de perfil HD',
+      downloadingAvatar: 'Baixando foto...',
+      avatarSaved: 'Foto salva',
+      avatarFailed: 'Não foi possível baixar a foto. Busque o perfil novamente.',
+      viewProfileOnInstagram: 'Ver perfil no Instagram',
+      recentPostsTitle: 'Publicações recentes',
+      recentPostsSubtitle: 'Clique em qualquer mídia para carregar a prévia e baixar em HD.',
+      openPost: 'Carregar para baixar',
+      videoLabel: 'Vídeo',
+      photoLabel: 'Foto',
+      publicStoryTitle: 'Este perfil tem Stories públicos ativos',
+      publicStoryNote:
+        'Como o Instagram exige login para exibir Stories, abra diretamente no Instagram para assisti-los.',
+      noRecentPosts: 'Nenhuma publicação pública recente foi retornada para este perfil.',
     },
     hero: {
       headline: 'Baixar vídeo',
@@ -488,10 +589,14 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       fallback: 'Não foi possível buscar esta publicação. Tente novamente.',
       byCode: {
         INVALID_URL:
-          'Link inválido. Cole a URL completa de um vídeo, Reel ou publicação pública do Instagram.',
+          'Link inválido. Cole a URL completa de um vídeo, Reel, foto ou publicação pública do Instagram.',
         NOT_FOUND: 'Publicação não encontrada. O link pode estar incorreto ou ter sido excluído.',
         PRIVATE_OR_RESTRICTED:
           'Não foi possível acessar esta mídia. Verifique se o perfil e a publicação são públicos.',
+        COPYRIGHT_RESTRICTED:
+          'Este vídeo possui áudio ou conteúdo protegido por direitos autorais no Instagram e não é liberado para download público.',
+        STORIES_REQUIRE_LOGIN:
+          'O Instagram exige login para acessar Stories e Destaques. Use a aba "Foto de perfil" para salvar a foto HD e publicações públicas recentes do perfil.',
         RATE_LIMITED: 'O Instagram limitou temporariamente as consultas. Aguarde e tente novamente.',
         UPSTREAM_ERROR:
           'Erro temporário ao buscar os dados da publicação. Tente novamente em instantes.',
@@ -656,9 +761,9 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
     },
     sales: {
       eyebrow: 'iOS, Android, Tablet & Desktop',
-      headline: 'Download Instagram videos in original quality, effortlessly.',
+      headline: 'Download Instagram Reels, videos & HD photos in one click.',
       subtitle:
-        'Save public Reels, videos, photos, and carousels straight to your device. Use it free with ads or unlock the complete ad-free experience with batch downloads.',
+        'Save videos, carousels, and HD profile pictures in original quality, watermark-free right in your browser. Start free or unlock ad-free Pro with batch downloads.',
       ctaFree: 'Use free now',
       ctaPro: 'Get Pro plan',
       ctaOpenApp: 'Open downloader',
@@ -668,20 +773,20 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
         'Built for creators, social media teams, and anyone who needs clean video downloads every day.',
       benefits: [
         {
-          title: 'Original MP4 quality',
+          title: 'Original MP4 & JPG quality',
           body: 'Saves the real file published on Instagram, keeping sharpness, audio, and aspect ratio without watermarks.',
         },
         {
           title: 'Batch download (Pro)',
-          body: 'Paste multiple links at once, review previews, and download them in sequence with live progress.',
+          body: 'Paste multiple links at once, track each item live, and download them in an automatic queue.',
+        },
+        {
+          title: 'Reels, photos & HD profile pics',
+          body: 'Download public Reels, videos, photos, carousels, and full-size profile pictures in seconds.',
         },
         {
           title: 'Fully responsive',
           body: 'Adapted for mobile (iOS & Android), tablets, and desktops with a clean sidebar navigation.',
-        },
-        {
-          title: 'Preview before saving',
-          body: 'Watch the video and inspect resolution, duration, and file size before starting the download.',
         },
         {
           title: 'Ad-free on Pro',
@@ -742,6 +847,7 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
         { label: 'Original quality (MP4 / JPG)', free: 'Included', pro: 'Included' },
         { label: 'No watermark', free: 'Included', pro: 'Included' },
         { label: 'Reels, videos, photos & carousels', free: 'Included', pro: 'Included' },
+        { label: 'HD profile picture & recent posts', free: 'Included', pro: 'Included' },
         { label: 'Ad-free workspace', free: 'With ads', pro: '100% ad-free' },
         { label: 'Batch download (multiple links)', free: '1 at a time', pro: 'Automatic queue' },
         { label: 'Local history with search & filters', free: 'Basic', pro: 'Full' },
@@ -775,7 +881,15 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
           q: 'Can I cancel anytime?',
           a: 'Yes. There is no long-term lock-in — manage your plan directly via support or your payment link.',
         },
+        {
+          q: 'Can it download Stories and Highlights?',
+          a: 'Instagram requires an account login to view Stories and Highlights, so we cannot access them without authentication. Public Reels, videos, photos, carousels, and HD profile pictures work freely.',
+        },
       ],
+      launchOfferLabel: 'Limited-time launch pricing',
+      launchUrgencyText:
+        'Special promotional rate for early subscribers. Regular pricing may apply soon.',
+      fromPricePrefix: 'Was',
     },
     legal: {
       disclaimerLink: 'Disclaimer',
@@ -840,6 +954,53 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       emptyNotice: 'Paste at least one valid Instagram link (one per line).',
       downloadOne: 'Download',
       limitNote: (count, max) => `${count} / ${max} links`,
+      fetchingItem: (current, total) => `Fetching ${current} of ${total}...`,
+      sessionExpiredTitle: 'Your Pro session expired',
+      sessionExpiredSubtitle:
+        'Please re-enter your access key to continue using batch downloads.',
+      sessionExpiredCta: 'Reactivate access key',
+    },
+    downloader: {
+      tabPost: 'Post / Reel',
+      tabProfile: 'Profile photo',
+      tabStories: 'Stories & Highlights',
+      profileHeadline: 'Download HD profile picture',
+      profileSubtitle:
+        'Enter a public @username or profile URL to save the HD avatar and browse recent posts.',
+      profilePlaceholder: 'https://www.instagram.com/username/ or @username',
+      profileSubmit: 'Fetch profile',
+      profileLoading: 'Fetching profile...',
+      profileReferenceLabel: 'Sample profile:',
+      profileSupportedFormats: 'HD profile photo + 6 recent public posts',
+      profileEmptyError: 'Enter a valid public Instagram profile URL or @username.',
+      storiesHeadline: 'Stories & Highlights',
+      storiesSubtitle:
+        'Paste a Story, Highlight, or @username to inspect the related public profile.',
+      storiesPlaceholder: 'https://www.instagram.com/stories/username/ or @username',
+      storiesSubmit: 'Check profile',
+      storiesNoticeTitle: 'Stories and Highlights require Instagram login',
+      storiesNoticeBody:
+        'Instagram only serves active Stories and Highlights to signed-in accounts. When you provide a public profile, we still load its HD profile photo and recent public posts below.',
+      storiesOpenInstagram: 'Open Stories on Instagram',
+      storiesEmptyError: 'Enter a Story, Highlight, or @username.',
+    },
+    profile: {
+      followers: 'followers',
+      posts: 'posts',
+      downloadAvatar: 'Download HD profile photo',
+      downloadingAvatar: 'Downloading photo...',
+      avatarSaved: 'Photo saved',
+      avatarFailed: 'Could not download the photo. Please fetch the profile again.',
+      viewProfileOnInstagram: 'View profile on Instagram',
+      recentPostsTitle: 'Recent posts',
+      recentPostsSubtitle: 'Select any item to load its full preview and download in HD.',
+      openPost: 'Load to download',
+      videoLabel: 'Video',
+      photoLabel: 'Photo',
+      publicStoryTitle: 'This profile has active public Stories',
+      publicStoryNote:
+        'Because Instagram requires login to play Stories, open the profile directly on Instagram to watch them.',
+      noRecentPosts: 'No recent public posts were returned for this profile.',
     },
     hero: {
       headline: 'Download video',
@@ -867,10 +1028,14 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       fallback: 'Could not fetch this post. Please try again.',
       byCode: {
         INVALID_URL:
-          'Invalid link. Paste the full URL of a public Instagram video, Reel, or post.',
+          'Invalid link. Paste the full URL of a public Instagram video, Reel, photo, or post.',
         NOT_FOUND: 'Post not found. The link may be incorrect or the post was removed.',
         PRIVATE_OR_RESTRICTED:
           'Could not access this media. Make sure the account and post are public.',
+        COPYRIGHT_RESTRICTED:
+          'This video contains copyrighted audio or content restricted by Instagram and cannot be downloaded publicly.',
+        STORIES_REQUIRE_LOGIN:
+          'Instagram requires login to access Stories and Highlights. Use the "Profile photo" tab to download the HD avatar and recent public posts instead.',
         RATE_LIMITED: 'Instagram temporarily limited requests. Wait a moment and try again.',
         UPSTREAM_ERROR: 'Temporary error while fetching post details. Please try again shortly.',
       },
@@ -1033,9 +1198,9 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
     },
     sales: {
       eyebrow: 'iOS, Android, Tablet y Escritorio',
-      headline: 'Descarga videos de Instagram en calidad original, sin complicaciones.',
+      headline: 'Descarga Reels, videos y fotos de Instagram en HD — en 1 clic.',
       subtitle:
-        'Guarda Reels, videos, fotos y carruseles públicos directo en tu dispositivo. Úsalo gratis con anuncios o desbloquea la versión sin anuncios con descarga en lote.',
+        'Guarda videos, carruseles y fotos de perfil en calidad original, sin marca de agua y directo en tu navegador. Empieza gratis o activa Pro sin anuncios con descarga en lote.',
       ctaFree: 'Usar gratis ahora',
       ctaPro: 'Obtener plan Pro',
       ctaOpenApp: 'Abrir descargador',
@@ -1045,20 +1210,20 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
         'Diseñado para creadores, equipos de redes y quienes descargan videos limpios cada día.',
       benefits: [
         {
-          title: 'Calidad original en MP4',
+          title: 'Calidad original en MP4 y JPG',
           body: 'Descarga el archivo real publicado en Instagram, conservando nitidez, audio y formato sin marcas de agua.',
         },
         {
           title: 'Descarga en lote (Pro)',
-          body: 'Pega varios enlaces a la vez, revisa la vista previa y descárgalos en cola con progreso real.',
+          body: 'Pega varios enlaces a la vez, sigue cada elemento en vivo y descárgalos en cola automática.',
+        },
+        {
+          title: 'Reels, fotos y foto de perfil HD',
+          body: 'Descarga Reels, videos, fotos, carruseles y la foto de perfil en alta calidad de cuentas públicas.',
         },
         {
           title: '100% adaptable',
           body: 'Interfaz optimizada para móvil (iOS y Android), tablet y computadora con menú lateral.',
-        },
-        {
-          title: 'Vista previa antes de guardar',
-          body: 'Mira el video y verifica resolución, duración y tamaño en MB antes de descargar.',
         },
         {
           title: 'Sin anuncios en Pro',
@@ -1119,6 +1284,7 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
         { label: 'Calidad original (MP4 / JPG)', free: 'Incluido', pro: 'Incluido' },
         { label: 'Sin marca de agua', free: 'Incluido', pro: 'Incluido' },
         { label: 'Reels, videos, fotos y carruseles', free: 'Incluido', pro: 'Incluido' },
+        { label: 'Foto de perfil HD y posts recientes', free: 'Incluido', pro: 'Incluido' },
         { label: 'Sin anuncios', free: 'Con anuncios', pro: '100% sin anuncios' },
         { label: 'Descarga en lote (varios enlaces)', free: '1 a la vez', pro: 'Cola automática' },
         { label: 'Historial local con búsqueda', free: 'Básico', pro: 'Completo' },
@@ -1152,7 +1318,15 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
           q: '¿Puedo cancelar cuando quiera?',
           a: 'Sí. Sin permanencia: gestiona tu suscripción con soporte o desde tu enlace de pago.',
         },
+        {
+          q: '¿Se pueden descargar Stories y Destacados?',
+          a: 'Instagram exige iniciar sesión para ver Stories y Destacados, por lo que no accedemos a ellos sin autenticación. Puedes descargar Reels, videos, fotos, carruseles y la foto de perfil HD de cuentas públicas.',
+        },
       ],
+      launchOfferLabel: 'Precio de lanzamiento por tiempo limitado',
+      launchUrgencyText:
+        'Tarifa promocional para los primeros suscriptores. El precio puede actualizarse pronto.',
+      fromPricePrefix: 'Antes',
     },
     legal: {
       disclaimerLink: 'Aviso legal',
@@ -1217,6 +1391,53 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       emptyNotice: 'Pega al menos un enlace válido de Instagram (uno por línea).',
       downloadOne: 'Descargar',
       limitNote: (count, max) => `${count} / ${max} enlaces`,
+      fetchingItem: (current, total) => `Buscando ${current} de ${total}...`,
+      sessionExpiredTitle: 'Tu sesión Pro expiró',
+      sessionExpiredSubtitle:
+        'Vuelve a activar tu clave de acceso para continuar usando la descarga en lote.',
+      sessionExpiredCta: 'Reactivar clave de acceso',
+    },
+    downloader: {
+      tabPost: 'Publicación / Reel',
+      tabProfile: 'Foto de perfil',
+      tabStories: 'Stories y Destacados',
+      profileHeadline: 'Descargar foto de perfil HD',
+      profileSubtitle:
+        'Ingresa un @usuario o enlace público para guardar la foto en alta calidad y ver publicaciones recientes.',
+      profilePlaceholder: 'https://www.instagram.com/usuario/ o @usuario',
+      profileSubmit: 'Buscar perfil',
+      profileLoading: 'Buscando perfil...',
+      profileReferenceLabel: 'Perfil de ejemplo:',
+      profileSupportedFormats: 'Foto de perfil HD + 6 publicaciones públicas recientes',
+      profileEmptyError: 'Ingresa el enlace de un perfil o @usuario público de Instagram.',
+      storiesHeadline: 'Stories y Destacados',
+      storiesSubtitle:
+        'Pega un enlace de Story, Destacado o @usuario para consultar el perfil público relacionado.',
+      storiesPlaceholder: 'https://www.instagram.com/stories/usuario/ o @usuario',
+      storiesSubmit: 'Consultar perfil',
+      storiesNoticeTitle: 'Stories y Destacados requieren inicio de sesión',
+      storiesNoticeBody:
+        'Instagram solo muestra Stories y Destacados activos a usuarios con sesión iniciada. Si ingresas un perfil público, cargamos abajo su foto HD y sus publicaciones recientes.',
+      storiesOpenInstagram: 'Abrir Stories en Instagram',
+      storiesEmptyError: 'Ingresa un enlace de Story, Destacado o @usuario.',
+    },
+    profile: {
+      followers: 'seguidores',
+      posts: 'publicaciones',
+      downloadAvatar: 'Descargar foto de perfil HD',
+      downloadingAvatar: 'Descargando foto...',
+      avatarSaved: 'Foto guardada',
+      avatarFailed: 'No se pudo descargar la foto. Vuelve a buscar el perfil.',
+      viewProfileOnInstagram: 'Ver perfil en Instagram',
+      recentPostsTitle: 'Publicaciones recientes',
+      recentPostsSubtitle: 'Toca cualquier publicación para cargar la vista previa y descargar en HD.',
+      openPost: 'Cargar para descargar',
+      videoLabel: 'Video',
+      photoLabel: 'Foto',
+      publicStoryTitle: 'Este perfil tiene Stories públicos activos',
+      publicStoryNote:
+        'Como Instagram exige iniciar sesión para ver Stories, ábrelos directamente en Instagram.',
+      noRecentPosts: 'No se encontraron publicaciones públicas recientes para este perfil.',
     },
     hero: {
       headline: 'Descargar video',
@@ -1244,10 +1465,14 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       fallback: 'No se pudo obtener esta publicación. Inténtalo de nuevo.',
       byCode: {
         INVALID_URL:
-          'Enlace inválido. Pega la URL completa de un video, Reel o publicación pública de Instagram.',
+          'Enlace inválido. Pega la URL completa de un video, Reel, foto o publicación pública de Instagram.',
         NOT_FOUND: 'Publicación no encontrada. El enlace puede ser incorrecto o fue eliminado.',
         PRIVATE_OR_RESTRICTED:
           'No se pudo acceder a este contenido. Verifica que la cuenta y la publicación sean públicas.',
+        COPYRIGHT_RESTRICTED:
+          'Este video tiene audio o contenido protegido por derechos de autor en Instagram y no se libera para descarga pública.',
+        STORIES_REQUIRE_LOGIN:
+          'Instagram exige inicio de sesión para acceder a Stories y Destacados. Usa la pestaña "Foto de perfil" para descargar la foto HD y publicaciones públicas recientes.',
         RATE_LIMITED: 'Instagram limitó temporalmente las consultas. Espera un momento y reintenta.',
         UPSTREAM_ERROR:
           'Error temporal al obtener los datos de la publicación. Inténtalo en unos segundos.',

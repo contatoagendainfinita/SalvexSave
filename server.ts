@@ -16,7 +16,9 @@ import type {
   ExtractErrorPayload,
   ExtractedMediaItem,
   ExtractedPost,
+  ExtractedProfile,
   MediaKind,
+  ProfileRecentPost,
   PublicAppConfig,
   ThemePreference,
 } from './shared/types.ts';
@@ -40,8 +42,13 @@ const INSTAGRAM_HOSTS = new Set([
 const SHORTCODE_PATH_RE =
   /^\/(?:[A-Za-z0-9._-]+\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]{5,32})(?:\/|$)/;
 
-const EMBED_USER_AGENT =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36';
+const EMBED_USER_AGENTS = [
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15',
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+  'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)',
+];
+
+const EMBED_USER_AGENT = EMBED_USER_AGENTS[0];
 
 function parseEnvBool(raw: string | undefined, fallback: boolean): boolean {
   if (!raw) return fallback;
@@ -78,8 +85,8 @@ function parseEnvTheme(raw: string | undefined): ThemePreference {
 }
 
 function sanitizeFilePrefix(raw: string | undefined): string {
-  const cleaned = (raw || 'riosave').trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
-  return cleaned || 'riosave';
+  const cleaned = (raw || 'salvex').trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
+  return cleaned || 'salvex';
 }
 
 function parseSafeExternalUrl(raw: string | undefined): string {
@@ -96,7 +103,8 @@ function parseSafeExternalUrl(raw: string | undefined): string {
   return '';
 }
 
-const DEFAULT_REFERENCE_URL = 'https://www.instagram.com/p/DgdoitLOb36/';
+const DEFAULT_REFERENCE_URL = 'https://www.instagram.com/reel/DgnwG29IlNL/';
+const DEFAULT_REFERENCE_PROFILE = 'https://www.instagram.com/gustavosalvador.r/';
 
 const FILE_PREFIX = sanitizeFilePrefix(process.env.APP_FILE_PREFIX);
 const MAX_CACHE_ENTRIES = 600;
@@ -107,8 +115,8 @@ const MAX_HTML_BYTES = 3 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 12_000;
 const STREAM_TIMEOUT_MS = 90_000;
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const EXTRACT_RATE_LIMIT = parseEnvNumber(process.env.APP_RATE_LIMIT_EXTRACT, 30, 5, 300);
-const MEDIA_RATE_LIMIT = parseEnvNumber(process.env.APP_RATE_LIMIT_MEDIA, 120, 20, 600);
+const EXTRACT_RATE_LIMIT = parseEnvNumber(process.env.APP_RATE_LIMIT_EXTRACT, 45, 5, 300);
+const MEDIA_RATE_LIMIT = parseEnvNumber(process.env.APP_RATE_LIMIT_MEDIA, 160, 20, 600);
 const AUTH_RATE_LIMIT = 15;
 const MAX_BATCH_URLS = parseEnvNumber(process.env.APP_MAX_BATCH_URLS, 10, 2, 25);
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -125,7 +133,7 @@ const CONFIGURED_ACCESS_KEY_HASHES: Buffer[] = (process.env.APP_ACCESS_KEYS || '
   .map((key) => crypto.createHash('sha256').update(key).digest());
 
 const PUBLIC_APP_CONFIG: PublicAppConfig = {
-  appName: (process.env.APP_NAME || 'RioSave').trim().slice(0, 48) || 'RioSave',
+  appName: (process.env.APP_NAME || 'Salvex Save').trim().slice(0, 48) || 'Salvex Save',
   tagline: (process.env.APP_TAGLINE || '').trim().slice(0, 140),
   description: (process.env.APP_DESCRIPTION || '').trim().slice(0, 260),
   filePrefix: FILE_PREFIX,
@@ -153,14 +161,29 @@ const PUBLIC_APP_CONFIG: PublicAppConfig = {
     }
     return DEFAULT_REFERENCE_URL;
   })(),
+  referenceProfile: (() => {
+    const candidate = (process.env.APP_REFERENCE_PROFILE || DEFAULT_REFERENCE_PROFILE).trim();
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === 'https:' && INSTAGRAM_HOSTS.has(parsed.hostname.toLowerCase())) {
+        return parsed.toString();
+      }
+    } catch {
+      // Fall back to default profile URL.
+    }
+    return DEFAULT_REFERENCE_PROFILE;
+  })(),
   autoLoadReference: parseEnvBool(process.env.APP_AUTO_LOAD_REFERENCE, true),
   showHistory: parseEnvBool(process.env.APP_SHOW_HISTORY, true),
   showHowItWorks: parseEnvBool(process.env.APP_SHOW_HOW_IT_WORKS, true),
   maxBatchUrls: MAX_BATCH_URLS,
   proPlan: {
-    price: (process.env.APP_PRO_PRICE || '99').trim().slice(0, 16) || '99',
+    price: (process.env.APP_PRO_PRICE || '9,99').trim().slice(0, 16) || '9,99',
+    originalPrice: (process.env.APP_PRO_ORIGINAL_PRICE ?? '29,90').trim().slice(0, 16),
     currency: (process.env.APP_PRO_CURRENCY || 'R$').trim().slice(0, 8) || 'R$',
     billingPeriod: (process.env.APP_PRO_BILLING_PERIOD || '/mês').trim().slice(0, 20) || '/mês',
+    launchOfferLabel: (process.env.APP_LAUNCH_OFFER_LABEL || '').trim().slice(0, 120),
+    launchUrgencyText: (process.env.APP_LAUNCH_URGENCY_TEXT || '').trim().slice(0, 180),
     checkoutUrl: parseSafeExternalUrl(process.env.APP_CHECKOUT_URL),
   },
   freeAds: {
@@ -447,8 +470,87 @@ async function fetchSafeCdn(
   throw new Error('TOO_MANY_REDIRECTS');
 }
 
+function cleanRawInstagramText(rawInput: string): string {
+  return rawInput.trim().replace(/^[\s"'<]+|[\s"'>.,;]+$/g, '');
+}
+
+const RESERVED_IG_PATHS = new Set([
+  'p',
+  'reel',
+  'reels',
+  'tv',
+  'stories',
+  's',
+  'explore',
+  'accounts',
+  'direct',
+  'about',
+  'developer',
+  'legal',
+]);
+
+function isStoryOrHighlightUrl(rawInput: string): { isStory: boolean; canonicalUrl?: string } {
+  const cleaned = cleanRawInstagramText(rawInput);
+  if (!cleaned) return { isStory: false };
+  const candidate =
+    !/^https?:\/\//i.test(cleaned) && /^(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\//i.test(cleaned)
+      ? `https://${cleaned}`
+      : cleaned;
+  try {
+    const parsed = new URL(candidate);
+    if (!INSTAGRAM_HOSTS.has(parsed.hostname.toLowerCase())) return { isStory: false };
+    if (/^\/(?:stories|s)\//i.test(parsed.pathname)) {
+      return {
+        isStory: true,
+        canonicalUrl: `https://www.instagram.com${parsed.pathname}`,
+      };
+    }
+  } catch {
+    // Not a URL.
+  }
+  return { isStory: false };
+}
+
+function parseInstagramUsername(rawInput: string): string | null {
+  const cleaned = cleanRawInstagramText(rawInput);
+  if (!cleaned || cleaned.length > 500) return null;
+
+  const atMatch = /^@([A-Za-z0-9._]{1,30})$/.exec(cleaned);
+  if (atMatch && !RESERVED_IG_PATHS.has(atMatch[1].toLowerCase())) {
+    return atMatch[1];
+  }
+
+  if (/^[A-Za-z0-9._]{1,30}$/.test(cleaned) && !RESERVED_IG_PATHS.has(cleaned.toLowerCase())) {
+    return cleaned;
+  }
+
+  const candidate =
+    !/^https?:\/\//i.test(cleaned) && /^(?:www\.|m\.)?(?:instagram\.com|instagr\.am)\//i.test(cleaned)
+      ? `https://${cleaned}`
+      : cleaned;
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (!INSTAGRAM_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+
+    const storyUserMatch = /^\/stories\/([A-Za-z0-9._]{1,30})(?:\/|$)/i.exec(parsed.pathname);
+    if (storyUserMatch && storyUserMatch[1].toLowerCase() !== 'highlights') {
+      return storyUserMatch[1];
+    }
+
+    const profileMatch = /^\/([A-Za-z0-9._]{1,30})(?:\/|$)/.exec(parsed.pathname);
+    if (profileMatch && !RESERVED_IG_PATHS.has(profileMatch[1].toLowerCase())) {
+      return profileMatch[1];
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function parseInstagramInput(rawInput: string): ParsedInstagramInput | null {
-  const trimmed = rawInput.trim();
+  const trimmed = cleanRawInstagramText(rawInput);
   if (!trimmed || trimmed.length > 1000) return null;
 
   let candidate = trimmed;
@@ -618,7 +720,11 @@ async function readBoundedText(response: globalThis.Response, maxBytes: number):
   return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
 }
 
-async function fetchEmbedHtml(shortcode: string, variant: 'embed' | 'captioned'): Promise<{
+async function fetchEmbedHtml(
+  shortcode: string,
+  variant: 'embed' | 'captioned',
+  userAgent: string = EMBED_USER_AGENT
+): Promise<{
   status: number;
   html: string;
 }> {
@@ -635,7 +741,7 @@ async function fetchEmbedHtml(shortcode: string, variant: 'embed' | 'captioned')
       method: 'GET',
       redirect: 'manual',
       headers: {
-        'User-Agent': EMBED_USER_AGENT,
+        'User-Agent': userAgent,
         Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
       },
@@ -859,42 +965,290 @@ app.get('/api/config', (_req: Request, res: Response) => {
   res.json(PUBLIC_APP_CONFIG);
 });
 
+interface ProfileEmbedContext {
+  username?: string;
+  full_name?: string;
+  is_verified?: boolean;
+  verified?: boolean;
+  profile_pic_url?: string;
+  followers_count?: number;
+  posts_count?: number;
+  has_public_story?: boolean;
+  graphql_media?: Array<{ shortcode_media?: EmbedNode } | EmbedNode>;
+}
+
+function extractProfileContextFromHtml(html: string): ProfileEmbedContext | null {
+  const marker = '"contextJSON":';
+  let searchPos = 0;
+  while (searchPos < html.length) {
+    const idx = html.indexOf(marker, searchPos);
+    if (idx === -1) break;
+    let cursor = idx + marker.length;
+    while (cursor < html.length && html[cursor] === ' ') cursor += 1;
+    if (html[cursor] === '"') {
+      let literal = '';
+      cursor += 1;
+      let closed = false;
+      while (cursor < html.length) {
+        const ch = html[cursor];
+        if (ch === '\\' && cursor + 1 < html.length) {
+          literal += ch + html[cursor + 1];
+          cursor += 2;
+        } else if (ch === '"') {
+          closed = true;
+          break;
+        } else {
+          literal += ch;
+          cursor += 1;
+        }
+      }
+      if (closed && literal.length > 2) {
+        try {
+          const decoded = JSON.parse(`"${literal}"`) as string;
+          const parsed = JSON.parse(decoded) as { context?: ProfileEmbedContext };
+          if (parsed?.context && (parsed.context.username || parsed.context.profile_pic_url)) {
+            return parsed.context;
+          }
+        } catch {
+          // Keep scanning.
+        }
+      }
+    }
+    searchPos = idx + marker.length;
+  }
+  return null;
+}
+
+async function fetchProfileEmbedHtml(
+  username: string,
+  userAgent: string = EMBED_USER_AGENT
+): Promise<{ status: number; html: string }> {
+  const safeUser = encodeURIComponent(username);
+  const url = `https://www.instagram.com/${safeUser}/embed/`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: {
+        'User-Agent': userAgent,
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+      signal: controller.signal,
+    });
+    const html = await readBoundedText(response, MAX_HTML_BYTES);
+    return { status: response.status, html };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function extractInstagramProfile(
+  rawInput: string
+): Promise<
+  { status: 200; profile: ExtractedProfile } | { status: number; error: ExtractErrorPayload }
+> {
+  const username = parseInstagramUsername(rawInput);
+  if (!username) {
+    return {
+      status: 400,
+      error: {
+        error: 'Usuário ou link de perfil inválido. Use @usuario ou https://www.instagram.com/usuario/.',
+        code: 'INVALID_URL',
+      },
+    };
+  }
+
+  const canonicalUrl = `https://www.instagram.com/${username}/`;
+  try {
+    let status = 0;
+    let html = '';
+    let ctx: ReturnType<typeof extractProfileContextFromHtml> = null;
+
+    for (const ua of EMBED_USER_AGENTS) {
+      const attempt = await fetchProfileEmbedHtml(username, ua);
+      status = attempt.status;
+      html = attempt.html;
+      if (status === 429) {
+        return {
+          status: 429,
+          error: {
+            error: 'O Instagram limitou temporariamente as consultas. Tente novamente em instantes.',
+            code: 'RATE_LIMITED',
+            canonicalUrl,
+          },
+        };
+      }
+      ctx = extractProfileContextFromHtml(html);
+      if (ctx && (ctx.profile_pic_url || ctx.username)) {
+        break;
+      }
+    }
+
+    if (!ctx || (!ctx.profile_pic_url && !ctx.username)) {
+      return {
+        status: 404,
+        error: {
+          error: 'Perfil não encontrado ou privado.',
+          code: 'PRIVATE_OR_RESTRICTED',
+          canonicalUrl,
+        },
+      };
+    }
+
+    const resolvedUsername = ctx.username?.trim() || username;
+    const avatarUrl =
+      ctx.profile_pic_url && isSafeHttpsCdnCandidate(ctx.profile_pic_url)
+        ? ctx.profile_pic_url
+        : null;
+    const avatarFilename = `${FILE_PREFIX}-${resolvedUsername}-perfil.jpg`;
+    const avatarSizeBytes = avatarUrl ? await fetchMediaContentLength(avatarUrl) : null;
+    const avatarToken = avatarUrl
+      ? registerMediaToken(avatarUrl, 'image', avatarFilename, 'image/jpeg')
+      : null;
+
+    const rawMediaList = Array.isArray(ctx.graphql_media) ? ctx.graphql_media : [];
+    const recentPosts: ProfileRecentPost[] = [];
+    for (const rawEntry of rawMediaList.slice(0, 6)) {
+      const node: EmbedNode | undefined =
+        'shortcode_media' in rawEntry && rawEntry.shortcode_media
+          ? rawEntry.shortcode_media
+          : (rawEntry as EmbedNode);
+      if (!node?.shortcode) continue;
+      const thumbUrl = pickBestResourceUrl(
+        node.display_url || node.thumbnail_src,
+        node.display_resources || node.thumbnail_resources
+      );
+      const thumbnailToken = thumbUrl
+        ? registerMediaToken(
+            thumbUrl,
+            'image',
+            `${FILE_PREFIX}-${node.shortcode}-thumb.jpg`,
+            'image/jpeg'
+          )
+        : null;
+      const caption = node.edge_media_to_caption?.edges?.[0]?.node?.text?.trim() ?? '';
+      const likesRaw = node.edge_liked_by?.count ?? node.edge_media_preview_like?.count;
+      recentPosts.push({
+        shortcode: node.shortcode,
+        canonicalUrl: `https://www.instagram.com/p/${node.shortcode}/`,
+        isVideo: Boolean(node.is_video),
+        thumbnailToken,
+        captionPreview: caption.replace(/\s+/g, ' ').slice(0, 90),
+        likesCount: typeof likesRaw === 'number' ? likesRaw : null,
+        commentsCount:
+          typeof node.edge_media_to_comment?.count === 'number'
+            ? node.edge_media_to_comment.count
+            : null,
+        width: node.dimensions?.width ?? null,
+        height: node.dimensions?.height ?? null,
+      });
+    }
+
+    return {
+      status: 200,
+      profile: {
+        username: resolvedUsername,
+        fullName: ctx.full_name?.trim() || resolvedUsername,
+        isVerified: Boolean(ctx.is_verified || ctx.verified),
+        followersCount: typeof ctx.followers_count === 'number' ? ctx.followers_count : null,
+        postsCount: typeof ctx.posts_count === 'number' ? ctx.posts_count : null,
+        hasPublicStory: Boolean(ctx.has_public_story),
+        canonicalUrl: `https://www.instagram.com/${resolvedUsername}/`,
+        avatarToken,
+        avatarFilename,
+        avatarSizeBytes,
+        recentPosts,
+        fetchedAt: Date.now(),
+      },
+    };
+  } catch (err) {
+    console.warn('Profile extract error:', err instanceof Error ? err.message : 'unknown');
+    return {
+      status: 502,
+      error: {
+        error: 'Erro temporário ao buscar o perfil. Tente novamente em instantes.',
+        code: 'UPSTREAM_ERROR',
+        canonicalUrl,
+      },
+    };
+  }
+}
+
 async function extractInstagramPost(
   rawUrl: string
 ): Promise<{ status: 200; post: ExtractedPost } | { status: number; error: ExtractErrorPayload }> {
+  const storyCheck = isStoryOrHighlightUrl(rawUrl);
+  if (storyCheck.isStory) {
+    return {
+      status: 403,
+      error: {
+        error:
+          'Stories e Destaques do Instagram exigem login na plataforma e não ficam disponíveis publicamente sem autenticação.',
+        code: 'STORIES_REQUIRE_LOGIN',
+        canonicalUrl: storyCheck.canonicalUrl,
+      },
+    };
+  }
+
   const parsed = parseInstagramInput(rawUrl);
   if (!parsed) {
     return {
       status: 400,
       error: {
         error:
-          'Link inválido. Cole a URL completa de um vídeo, Reel ou publicação pública do Instagram (ex.: https://www.instagram.com/p/DgdoitLOb36/).',
+          'Link inválido. Cole a URL completa de um vídeo, Reel ou publicação pública do Instagram (ex.: https://www.instagram.com/reel/DgnwG29IlNL/).',
         code: 'INVALID_URL',
       },
     };
   }
 
   try {
-    let { status, html } = await fetchEmbedHtml(parsed.shortcode, 'embed');
-    if (status === 429) {
-      return {
-        status: 429,
-        error: {
-          error: 'O Instagram limitou temporariamente as consultas. Tente novamente em instantes.',
-          code: 'RATE_LIMITED',
-          canonicalUrl: parsed.canonicalUrl,
-        },
-      };
+    let status = 0;
+    let html = '';
+    let contextData: ReturnType<typeof extractContextJsonFromHtml> = null;
+
+    // Try reliable embed User-Agents in order (desktop Chrome UAs often receive an empty shell).
+    for (const ua of EMBED_USER_AGENTS) {
+      const attempt = await fetchEmbedHtml(parsed.shortcode, 'embed', ua);
+      status = attempt.status;
+      html = attempt.html;
+      if (status === 429) {
+        return {
+          status: 429,
+          error: {
+            error: 'O Instagram limitou temporariamente as consultas. Tente novamente em instantes.',
+            code: 'RATE_LIMITED',
+            canonicalUrl: parsed.canonicalUrl,
+          },
+        };
+      }
+      contextData = extractContextJsonFromHtml(html);
+      if (contextData?.gql_data?.shortcode_media || contextData?.context?.copyright_blocked) {
+        break;
+      }
+      if (status === 404 || html.includes('The link to this photo or video may be broken')) {
+        break;
+      }
     }
 
-    let contextData = extractContextJsonFromHtml(html);
-
-    if (!contextData?.gql_data?.shortcode_media) {
-      const retry = await fetchEmbedHtml(parsed.shortcode, 'captioned');
-      if (retry.status === 200) {
-        status = retry.status;
-        html = retry.html;
-        contextData = extractContextJsonFromHtml(html);
+    if (
+      !contextData?.gql_data?.shortcode_media &&
+      !contextData?.context?.copyright_blocked &&
+      status !== 404
+    ) {
+      for (const ua of EMBED_USER_AGENTS) {
+        const retry = await fetchEmbedHtml(parsed.shortcode, 'captioned', ua);
+        if (retry.status === 200) {
+          status = retry.status;
+          html = retry.html;
+          contextData = extractContextJsonFromHtml(html);
+          if (contextData?.gql_data?.shortcode_media || contextData?.context?.copyright_blocked) {
+            break;
+          }
+        }
       }
     }
 
@@ -903,8 +1257,8 @@ async function extractInstagramPost(
         status: 403,
         error: {
           error:
-            'Este conteúdo possui restrição de direitos autorais no Instagram e não está disponível para download.',
-          code: 'PRIVATE_OR_RESTRICTED',
+            'Este vídeo possui áudio ou conteúdo protegido por direitos autorais no Instagram e não é liberado no embed público.',
+          code: 'COPYRIGHT_RESTRICTED',
           canonicalUrl: parsed.canonicalUrl,
         },
       };
@@ -1068,6 +1422,30 @@ app.post('/api/extract', async (req: Request, res: Response) => {
   }
 });
 
+app.post('/api/extract/profile', async (req: Request, res: Response) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit('extract', ip, EXTRACT_RATE_LIMIT)) {
+    sendExtractError(res, 429, {
+      error: 'Muitas tentativas em sequência. Aguarde alguns segundos e tente novamente.',
+      code: 'RATE_LIMITED',
+    });
+    return;
+  }
+
+  const rawInput =
+    typeof req.body?.input === 'string'
+      ? req.body.input
+      : typeof req.body?.url === 'string'
+        ? req.body.url
+        : '';
+  const result = await extractInstagramProfile(rawInput);
+  if ('profile' in result) {
+    res.json(result.profile);
+  } else {
+    sendExtractError(res, result.status, result.error);
+  }
+});
+
 app.post('/api/extract/batch', async (req: Request, res: Response) => {
   const ip = req.ip || 'unknown';
   if (!checkRateLimit('extract', ip, EXTRACT_RATE_LIMIT)) {
@@ -1080,7 +1458,8 @@ app.post('/api/extract/batch', async (req: Request, res: Response) => {
   const session = verifyBearerSession(req);
   if (!session.active) {
     res.status(403).json({
-      error: 'O download em lote está disponível no plano Pro ou com chave de acesso ativa.',
+      error: 'Sua sessão Pro expirou ou ainda não foi ativada. Informe sua chave de acesso novamente.',
+      code: 'SESSION_EXPIRED',
     });
     return;
   }
@@ -1095,7 +1474,7 @@ app.post('/api/extract/batch', async (req: Request, res: Response) => {
     new Set(
       rawUrls
         .filter((u): u is string => typeof u === 'string')
-        .map((u) => u.trim())
+        .map((u) => cleanRawInstagramText(u))
         .filter((u) => u.length > 0)
     )
   ).slice(0, MAX_BATCH_URLS);
@@ -1106,6 +1485,7 @@ app.post('/api/extract/batch', async (req: Request, res: Response) => {
     if ('post' in resItem) {
       results.push({ inputUrl, ok: true, post: resItem.post });
     } else {
+      console.warn('Batch item failed:', resItem.status, resItem.error.code);
       results.push({ inputUrl, ok: false, error: resItem.error });
     }
   }

@@ -5,7 +5,7 @@ const HISTORY_STORAGE_KEY = 'riosave_history_v1';
 const LEGACY_HISTORY_KEY = 'reelsave_history_v1';
 const MAX_HISTORY_ITEMS = 40;
 
-export const DEFAULT_REFERENCE_URL = 'https://www.instagram.com/p/DgdoitLOb36/';
+export const DEFAULT_REFERENCE_URL = 'https://www.instagram.com/reel/DgnwG29IlNL/';
 
 export function formatBytes(bytes: number | null, locale: AppLocale = 'pt-BR'): string {
   if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '—';

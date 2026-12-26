@@ -9,20 +9,25 @@ import {
   HelpCircle,
   History,
   Home,
+  Info,
   KeyRound,
   Layers,
   LifeBuoy,
   Loader2,
   LogOut,
   Menu,
+  UserCircle2,
+  Video,
   X,
 } from 'lucide-react';
 import type {
   AppLocale,
   AppView,
   DownloadHistoryEntry,
+  DownloaderTab,
   ExtractErrorPayload,
   ExtractedPost,
+  ExtractedProfile,
   PublicAppConfig,
   ThemePreference,
   VerifyKeyResponse,
@@ -34,6 +39,7 @@ import { HistorySection } from './components/HistorySection.tsx';
 import { LegalModal } from './components/LegalModal.tsx';
 import type { LegalDocType } from './components/LegalModal.tsx';
 import { MediaResult } from './components/MediaResult.tsx';
+import { ProfileResult } from './components/ProfileResult.tsx';
 import { SalesLanding } from './components/SalesLanding.tsx';
 import { SupportModal } from './components/SupportModal.tsx';
 import { ThemeToggle } from './components/ThemeToggle.tsx';
@@ -51,11 +57,11 @@ const LANG_STORAGE_KEY = 'riosave_lang_v1';
 const THEME_STORAGE_KEY = 'riosave_theme_v1';
 
 const FALLBACK_CONFIG: PublicAppConfig = {
-  appName: 'RioSave',
+  appName: 'Salvex Save',
   tagline: '',
   description: '',
-  filePrefix: 'riosave',
-  supportEmail: '',
+  filePrefix: 'salvex',
+  supportEmail: 'contato@salvex.site',
   supportWhatsapp: '',
   supportUrl: '',
   footerNote: '',
@@ -65,14 +71,18 @@ const FALLBACK_CONFIG: PublicAppConfig = {
   accentSecondary: '#8134AF',
   accentWarm: '#F58529',
   referenceUrl: DEFAULT_REFERENCE_URL,
+  referenceProfile: 'https://www.instagram.com/gustavosalvador.r/',
   autoLoadReference: true,
   showHistory: true,
   showHowItWorks: true,
   maxBatchUrls: 10,
   proPlan: {
-    price: '99',
+    price: '9,99',
+    originalPrice: '29,90',
     currency: 'R$',
     billingPeriod: '/mês',
+    launchOfferLabel: '',
+    launchUrgencyText: '',
     checkoutUrl: '',
   },
   freeAds: {
@@ -83,6 +93,36 @@ const FALLBACK_CONFIG: PublicAppConfig = {
   },
   accessKeyConfigured: true,
 };
+
+function parseClientUsername(raw: string): string | null {
+  const cleaned = raw.trim().replace(/^@+/, '');
+  if (!cleaned) return null;
+  if (/^[A-Za-z0-9._]{1,30}$/.test(cleaned)) {
+    return cleaned.toLowerCase();
+  }
+  try {
+    const withProto = /^https?:\/\//i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`;
+    const parsed = new URL(withProto);
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    if (parts[0]?.toLowerCase() === 'stories' && parts[1]) {
+      return parts[1].toLowerCase();
+    }
+    if (parts[0] && !['p', 'reel', 'reels', 'tv', 's', 'explore', 'accounts'].includes(parts[0].toLowerCase())) {
+      return parts[0].toLowerCase();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function looksLikePostUrl(raw: string): boolean {
+  return /instagram\.com\/(?:p|reel|reels|tv|share)\//i.test(raw) || /instagr\.am\//i.test(raw);
+}
+
+function looksLikeStoryUrl(raw: string): boolean {
+  return /instagram\.com\/(?:stories|s)\//i.test(raw);
+}
 
 function readStoredLocale(): AppLocale | null {
   try {
@@ -182,11 +222,20 @@ export default function App() {
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const isPro = Boolean(sessionToken);
 
+  const [downloaderTab, setDownloaderTab] = useState<DownloaderTab>('post');
   const [urlInput, setUrlInput] = useState(DEFAULT_REFERENCE_URL);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<ExtractErrorPayload | null>(null);
   const [post, setPost] = useState<ExtractedPost | null>(null);
   const [autoDownloadTrigger, setAutoDownloadTrigger] = useState(0);
+
+  const [profileInput, setProfileInput] = useState('https://www.instagram.com/gustavosalvador.r/');
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<ExtractErrorPayload | null>(null);
+  const [profileData, setProfileData] = useState<ExtractedProfile | null>(null);
+  const [storiesInput, setStoriesInput] = useState('');
+  const [storiesUsername, setStoriesUsername] = useState<string | null>(null);
+
   const [history, setHistory] = useState<DownloadHistoryEntry[]>(() => loadHistory());
   const [clipboardNotice, setClipboardNotice] = useState<string | null>(null);
 
@@ -243,6 +292,53 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const extractProfile = useCallback(
+    async (rawInput: string) => {
+      const cleaned = rawInput.trim();
+      if (!cleaned) {
+        setProfileError({
+          error: TRANSLATIONS[locale].downloader.profileEmptyError,
+          code: 'INVALID_URL',
+        });
+        return;
+      }
+
+      setProfileError(null);
+      setProfileLoading(true);
+      try {
+        const response = await fetch('/api/extract/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: cleaned }),
+        });
+        const payload = (await response.json()) as ExtractedProfile | ExtractErrorPayload;
+        if (!response.ok || 'error' in payload) {
+          const errPayload: ExtractErrorPayload =
+            'error' in payload
+              ? payload
+              : {
+                  error: TRANSLATIONS[locale].error.fallback,
+                  code: 'UPSTREAM_ERROR',
+                };
+          setProfileData(null);
+          setProfileError(errPayload);
+          return;
+        }
+        setProfileData(payload);
+        setStoriesUsername(payload.username);
+      } catch {
+        setProfileData(null);
+        setProfileError({
+          error: TRANSLATIONS[locale].error.networkError,
+          code: 'UPSTREAM_ERROR',
+        });
+      } finally {
+        setProfileLoading(false);
+      }
+    },
+    [locale]
+  );
+
   const extractUrl = useCallback(
     async (rawUrl: string, shouldAutoDownload = false) => {
       const cleaned = rawUrl.trim();
@@ -252,6 +348,14 @@ export default function App() {
           code: 'INVALID_URL',
         });
         inputRef.current?.focus();
+        return;
+      }
+
+      // If user pastes a profile URL or @username on the post tab, route seamlessly to profile view
+      if (!looksLikePostUrl(cleaned) && !looksLikeStoryUrl(cleaned) && parseClientUsername(cleaned)) {
+        setDownloaderTab('profile');
+        setProfileInput(cleaned);
+        void extractProfile(cleaned);
         return;
       }
 
@@ -304,7 +408,7 @@ export default function App() {
         }
       }
     },
-    [locale]
+    [locale, extractProfile]
   );
 
   // Boot: load centralized .env config and check ?key=... query parameter on the server
@@ -333,6 +437,9 @@ export default function App() {
       }
 
       setUrlInput(resolvedConfig.referenceUrl);
+      if (resolvedConfig.referenceProfile) {
+        setProfileInput(resolvedConfig.referenceProfile);
+      }
 
       const params = new URLSearchParams(window.location.search);
       const rawUrlKey = params.get('key');
@@ -410,6 +517,43 @@ export default function App() {
     event.preventDefault();
     void extractUrl(urlInput, false);
   };
+
+  const handleProfileSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void extractProfile(profileInput);
+  };
+
+  const handleStoriesSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const cleaned = storiesInput.trim();
+    if (!cleaned) {
+      setProfileError({
+        error: t.downloader.storiesEmptyError,
+        code: 'INVALID_URL',
+      });
+      return;
+    }
+    const parsedUser = parseClientUsername(cleaned);
+    setStoriesUsername(parsedUser);
+    if (parsedUser) {
+      void extractProfile(`https://www.instagram.com/${parsedUser}/`);
+    } else {
+      setProfileData(null);
+      setProfileError({
+        error: t.error.byCode.STORIES_REQUIRE_LOGIN,
+        code: 'STORIES_REQUIRE_LOGIN',
+      });
+    }
+  };
+
+  const handleSelectPostFromProfile = useCallback(
+    (canonicalUrl: string) => {
+      setDownloaderTab('post');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      void extractUrl(canonicalUrl, false);
+    },
+    [extractUrl]
+  );
 
   const handlePasteFromClipboard = useCallback(async () => {
     setClipboardNotice(null);
@@ -818,159 +962,380 @@ export default function App() {
                 </aside>
               )}
 
-              <section className="space-y-6">
-                <div className="max-w-2xl space-y-2">
-                  <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#111216] dark:text-white">
-                    {t.hero.headline}
-                  </h1>
-                  <p className="text-sm sm:text-[15px] text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
-                    {t.hero.subtitle}
-                  </p>
-                </div>
+              {/* Format Tabs: Post/Reel, Profile HD, Stories & Highlights */}
+              <div
+                role="tablist"
+                aria-label="Tipo de mídia"
+                className="flex flex-wrap gap-2 border-b border-[#E4E6EC] dark:border-[#242834] pb-3"
+              >
+                {(
+                  [
+                    { id: 'post', label: t.downloader.tabPost, icon: Video },
+                    { id: 'profile', label: t.downloader.tabProfile, icon: UserCircle2 },
+                    { id: 'stories', label: t.downloader.tabStories, icon: Info },
+                  ] as Array<{ id: DownloaderTab; label: string; icon: typeof Video }>
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = downloaderTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setDownloaderTab(tab.id)}
+                      className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'brand-gradient text-white'
+                          : 'bg-white dark:bg-[#13151B] border border-[#E4E6EC] dark:border-[#242834] text-[#4B5363] dark:text-[#A0A7B8] hover:text-[#111216] dark:hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
 
-                <div className="space-y-3">
-                  <form
-                    onSubmit={handleSubmit}
-                    className="bg-white dark:bg-[#13151B] border border-[#D4D7DF] dark:border-[#282C39] focus-within:border-[#E1306C] focus-within:ring-3 focus-within:ring-[#E1306C]/15 rounded-2xl p-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 transition-all"
-                  >
-                    <div className="relative flex-1 flex items-center min-w-0">
-                      <input
-                        ref={inputRef}
-                        type="url"
-                        inputMode="url"
-                        value={urlInput}
-                        onChange={(e) => {
-                          setUrlInput(e.target.value);
-                          setClipboardNotice(null);
-                        }}
-                        placeholder={t.hero.inputPlaceholder}
-                        aria-label={t.hero.inputAriaLabel}
-                        className="w-full min-h-[46px] pl-3.5 pr-20 text-sm sm:text-[15px] text-[#111216] dark:text-white bg-transparent placeholder:text-[#9CA3B2] dark:placeholder:text-[#666E80] focus:outline-none truncate font-mono"
-                      />
+              {downloaderTab === 'post' && (
+                <section className="space-y-6">
+                  <div className="max-w-2xl space-y-2">
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#111216] dark:text-white">
+                      {t.hero.headline}
+                    </h1>
+                    <p className="text-sm sm:text-[15px] text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
+                      {t.hero.subtitle}
+                    </p>
+                  </div>
 
-                      <div className="absolute right-1.5 flex items-center gap-1">
-                        {urlInput && (
+                  <div className="space-y-3">
+                    <form
+                      onSubmit={handleSubmit}
+                      className="bg-white dark:bg-[#13151B] border border-[#D4D7DF] dark:border-[#282C39] focus-within:border-[#E1306C] focus-within:ring-3 focus-within:ring-[#E1306C]/15 rounded-2xl p-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 transition-all"
+                    >
+                      <div className="relative flex-1 flex items-center min-w-0">
+                        <input
+                          ref={inputRef}
+                          type="text"
+                          inputMode="url"
+                          value={urlInput}
+                          onChange={(e) => {
+                            setUrlInput(e.target.value);
+                            setClipboardNotice(null);
+                          }}
+                          placeholder={t.hero.inputPlaceholder}
+                          aria-label={t.hero.inputAriaLabel}
+                          className="w-full min-h-[46px] pl-3.5 pr-20 text-sm sm:text-[15px] text-[#111216] dark:text-white bg-transparent placeholder:text-[#9CA3B2] dark:placeholder:text-[#666E80] focus:outline-none truncate font-mono"
+                        />
+
+                        <div className="absolute right-1.5 flex items-center gap-1">
+                          {urlInput && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUrlInput('');
+                                setClipboardNotice(null);
+                                inputRef.current?.focus();
+                              }}
+                              title={t.hero.clearTitle}
+                              aria-label={t.hero.clearTitle}
+                              className="p-2 rounded-lg text-[#6B7280] dark:text-[#8E96A6] hover:text-[#111216] dark:hover:text-white hover:bg-[#F2F4F7] dark:hover:bg-[#1E222D] transition-colors cursor-pointer"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => {
-                              setUrlInput('');
-                              setClipboardNotice(null);
-                              inputRef.current?.focus();
-                            }}
-                            title={t.hero.clearTitle}
-                            aria-label={t.hero.clearTitle}
+                            onClick={() => void handlePasteFromClipboard()}
+                            title={t.hero.pasteTitle}
+                            aria-label={t.hero.pasteTitle}
                             className="p-2 rounded-lg text-[#6B7280] dark:text-[#8E96A6] hover:text-[#111216] dark:hover:text-white hover:bg-[#F2F4F7] dark:hover:bg-[#1E222D] transition-colors cursor-pointer"
                           >
-                            <X className="w-4 h-4" />
+                            <ClipboardPaste className="w-4 h-4" />
                           </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={isLoading}
+                        className="min-h-[46px] px-6 py-2.5 rounded-xl brand-gradient text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all hover:brightness-95 disabled:opacity-75 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C]"
+                      >
+                        {isLoading ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            {t.hero.submitLoading}
+                          </>
+                        ) : (
+                          <>
+                            {t.hero.submitIdle}
+                            <ArrowRight className="w-4 h-4" />
+                          </>
                         )}
+                      </button>
+                    </form>
+
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1 text-xs text-[#5C6472] dark:text-[#9CA3B2]">
+                      <p className="flex items-center gap-2 flex-wrap">
+                        <span>{t.hero.referenceLabel}</span>
                         <button
                           type="button"
-                          onClick={() => void handlePasteFromClipboard()}
-                          title={t.hero.pasteTitle}
-                          aria-label={t.hero.pasteTitle}
-                          className="p-2 rounded-lg text-[#6B7280] dark:text-[#8E96A6] hover:text-[#111216] dark:hover:text-white hover:bg-[#F2F4F7] dark:hover:bg-[#1E222D] transition-colors cursor-pointer"
+                          onClick={() => void extractUrl(config.referenceUrl, false)}
+                          className="font-mono brand-accent-text hover:opacity-80 underline underline-offset-2 transition-opacity cursor-pointer"
                         >
-                          <ClipboardPaste className="w-4 h-4" />
+                          {formatShortReference(config.referenceUrl)}
                         </button>
-                      </div>
+                      </p>
+                      <span>{t.hero.supportedFormats}</span>
                     </div>
 
+                    {clipboardNotice && (
+                      <p className="px-1 text-xs text-[#5C6472] dark:text-[#9CA3B2]" role="status">
+                        {clipboardNotice}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="pt-1">
+                    {isLoading && <ResultSkeleton ariaLabel={t.hero.loadingAria} />}
+
+                    {!isLoading && error && localizedErrorMessage && (
+                      <div
+                        role="alert"
+                        className="bg-white dark:bg-[#13151B] border border-[#FECDCA] dark:border-[#5E2326] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5"
+                      >
+                        <div className="flex items-start gap-3.5">
+                          <AlertCircle className="w-5 h-5 text-[#B42318] dark:text-[#F87171] shrink-0 mt-0.5" />
+                          <div className="space-y-1">
+                            <p className="text-sm font-semibold text-[#111216] dark:text-white">
+                              {t.error.title}
+                            </p>
+                            <p className="text-sm text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
+                              {localizedErrorMessage}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void extractUrl(urlInput, false)}
+                            className="px-4 py-2 text-xs font-semibold text-white bg-[#111216] dark:bg-white dark:text-[#111216] hover:opacity-90 rounded-lg transition-opacity cursor-pointer whitespace-nowrap"
+                          >
+                            {t.error.retry}
+                          </button>
+                          {safeErrorUrl && (
+                            <a
+                              href={safeErrorUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-4 py-2 text-xs font-medium text-[#343A46] dark:text-[#D3D7E0] border border-[#D4D7DF] dark:border-[#2F3443] hover:bg-[#F6F6F8] dark:hover:bg-[#1B1E28] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                            >
+                              {t.error.openInstagram}
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {!isLoading && !error && post && (
+                      <MediaResult
+                        post={post}
+                        filePrefix={config.filePrefix}
+                        locale={locale}
+                        t={t}
+                        onDownloadComplete={handleDownloadComplete}
+                        autoDownloadTrigger={autoDownloadTrigger}
+                      />
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {downloaderTab === 'profile' && (
+                <section className="space-y-6">
+                  <div className="max-w-2xl space-y-2">
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#111216] dark:text-white">
+                      {t.downloader.profileHeadline}
+                    </h1>
+                    <p className="text-sm sm:text-[15px] text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
+                      {t.downloader.profileSubtitle}
+                    </p>
+                  </div>
+
+                  <div className="space-y-3">
+                    <form
+                      onSubmit={handleProfileSubmit}
+                      className="bg-white dark:bg-[#13151B] border border-[#D4D7DF] dark:border-[#282C39] focus-within:border-[#E1306C] focus-within:ring-3 focus-within:ring-[#E1306C]/15 rounded-2xl p-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 transition-all"
+                    >
+                      <input
+                        type="text"
+                        value={profileInput}
+                        onChange={(e) => setProfileInput(e.target.value)}
+                        placeholder={t.downloader.profilePlaceholder}
+                        aria-label={t.downloader.profilePlaceholder}
+                        className="flex-1 min-h-[46px] px-3.5 text-sm sm:text-[15px] text-[#111216] dark:text-white bg-transparent placeholder:text-[#9CA3B2] dark:placeholder:text-[#666E80] focus:outline-none font-mono truncate"
+                      />
+                      <button
+                        type="submit"
+                        disabled={profileLoading}
+                        className="min-h-[46px] px-6 py-2.5 rounded-xl brand-gradient text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all hover:brightness-95 disabled:opacity-75 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {profileLoading ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            {t.downloader.profileLoading}
+                          </>
+                        ) : (
+                          <>
+                            {t.downloader.profileSubmit}
+                            <ArrowRight className="w-4 h-4" />
+                          </>
+                        )}
+                      </button>
+                    </form>
+
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1 text-xs text-[#5C6472] dark:text-[#9CA3B2]">
+                      <p className="flex items-center gap-2 flex-wrap">
+                        <span>{t.downloader.profileReferenceLabel}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileInput(config.referenceProfile);
+                            void extractProfile(config.referenceProfile);
+                          }}
+                          className="font-mono brand-accent-text hover:opacity-80 underline underline-offset-2 transition-opacity cursor-pointer"
+                        >
+                          {formatShortReference(config.referenceProfile)}
+                        </button>
+                      </p>
+                      <span>{t.downloader.profileSupportedFormats}</span>
+                    </div>
+                  </div>
+
+                  {profileLoading && <ResultSkeleton ariaLabel={t.downloader.profileLoading} />}
+
+                  {!profileLoading && profileError && (
+                    <div
+                      role="alert"
+                      className="bg-white dark:bg-[#13151B] border border-[#FECDCA] dark:border-[#5E2326] rounded-2xl p-6 flex items-start gap-3.5"
+                    >
+                      <AlertCircle className="w-5 h-5 text-[#B42318] dark:text-[#F87171] shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <p className="text-sm font-semibold text-[#111216] dark:text-white">
+                          {t.error.title}
+                        </p>
+                        <p className="text-sm text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
+                          {t.error.byCode[profileError.code] || profileError.error}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {!profileLoading && !profileError && profileData && (
+                    <ProfileResult
+                      profile={profileData}
+                      locale={locale}
+                      t={t}
+                      onSelectPost={handleSelectPostFromProfile}
+                    />
+                  )}
+                </section>
+              )}
+
+              {downloaderTab === 'stories' && (
+                <section className="space-y-6">
+                  <div className="max-w-2xl space-y-2">
+                    <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#111216] dark:text-white">
+                      {t.downloader.storiesHeadline}
+                    </h1>
+                    <p className="text-sm sm:text-[15px] text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
+                      {t.downloader.storiesSubtitle}
+                    </p>
+                  </div>
+
+                  <div className="bg-white dark:bg-[#13151B] border border-[#E4E6EC] dark:border-[#242834] rounded-2xl p-5 sm:p-6 flex items-start gap-3.5">
+                    <Info className="w-5 h-5 brand-accent-text shrink-0 mt-0.5" />
+                    <div className="space-y-1.5 text-sm">
+                      <p className="font-semibold text-[#111216] dark:text-white">
+                        {t.downloader.storiesNoticeTitle}
+                      </p>
+                      <p className="text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
+                        {t.downloader.storiesNoticeBody}
+                      </p>
+                    </div>
+                  </div>
+
+                  <form
+                    onSubmit={handleStoriesSubmit}
+                    className="bg-white dark:bg-[#13151B] border border-[#D4D7DF] dark:border-[#282C39] focus-within:border-[#E1306C] focus-within:ring-3 focus-within:ring-[#E1306C]/15 rounded-2xl p-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2 transition-all"
+                  >
+                    <input
+                      type="text"
+                      value={storiesInput}
+                      onChange={(e) => setStoriesInput(e.target.value)}
+                      placeholder={t.downloader.storiesPlaceholder}
+                      aria-label={t.downloader.storiesPlaceholder}
+                      className="flex-1 min-h-[46px] px-3.5 text-sm sm:text-[15px] text-[#111216] dark:text-white bg-transparent placeholder:text-[#9CA3B2] dark:placeholder:text-[#666E80] focus:outline-none font-mono truncate"
+                    />
                     <button
                       type="submit"
-                      disabled={isLoading}
-                      className="min-h-[46px] px-6 py-2.5 rounded-xl brand-gradient text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all hover:brightness-95 disabled:opacity-75 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E1306C]"
+                      disabled={profileLoading}
+                      className="min-h-[46px] px-6 py-2.5 rounded-xl brand-gradient text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all hover:brightness-95 disabled:opacity-75 cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      {isLoading ? (
+                      {profileLoading ? (
                         <>
                           <Loader2 className="w-4 h-4 animate-spin" />
-                          {t.hero.submitLoading}
+                          {t.downloader.profileLoading}
                         </>
                       ) : (
                         <>
-                          {t.hero.submitIdle}
+                          {t.downloader.storiesSubmit}
                           <ArrowRight className="w-4 h-4" />
                         </>
                       )}
                     </button>
                   </form>
 
-                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1 text-xs text-[#5C6472] dark:text-[#9CA3B2]">
-                    <p className="flex items-center gap-2 flex-wrap">
-                      <span>{t.hero.referenceLabel}</span>
-                      <button
-                        type="button"
-                        onClick={() => void extractUrl(config.referenceUrl, false)}
-                        className="font-mono brand-accent-text hover:opacity-80 underline underline-offset-2 transition-opacity cursor-pointer"
+                  {storiesUsername && (
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={`https://www.instagram.com/stories/${encodeURIComponent(storiesUsername)}/`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-4 py-2 rounded-xl border border-[#D4D7DF] dark:border-[#2F3443] hover:bg-white dark:hover:bg-[#13151B] text-xs font-semibold text-[#111216] dark:text-white inline-flex items-center gap-2 transition-colors"
                       >
-                        {formatShortReference(config.referenceUrl)}
-                      </button>
-                    </p>
-                    <span>{t.hero.supportedFormats}</span>
-                  </div>
-
-                  {clipboardNotice && (
-                    <p className="px-1 text-xs text-[#5C6472] dark:text-[#9CA3B2]" role="status">
-                      {clipboardNotice}
-                    </p>
-                  )}
-                </div>
-
-                <div className="pt-1">
-                  {isLoading && <ResultSkeleton ariaLabel={t.hero.loadingAria} />}
-
-                  {!isLoading && error && localizedErrorMessage && (
-                    <div
-                      role="alert"
-                      className="bg-white dark:bg-[#13151B] border border-[#FECDCA] dark:border-[#5E2326] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5"
-                    >
-                      <div className="flex items-start gap-3.5">
-                        <AlertCircle className="w-5 h-5 text-[#B42318] dark:text-[#F87171] shrink-0 mt-0.5" />
-                        <div className="space-y-1">
-                          <p className="text-sm font-semibold text-[#111216] dark:text-white">
-                            {t.error.title}
-                          </p>
-                          <p className="text-sm text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
-                            {localizedErrorMessage}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => void extractUrl(urlInput, false)}
-                          className="px-4 py-2 text-xs font-semibold text-white bg-[#111216] dark:bg-white dark:text-[#111216] hover:opacity-90 rounded-lg transition-opacity cursor-pointer whitespace-nowrap"
-                        >
-                          {t.error.retry}
-                        </button>
-                        {safeErrorUrl && (
-                          <a
-                            href={safeErrorUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="px-4 py-2 text-xs font-medium text-[#343A46] dark:text-[#D3D7E0] border border-[#D4D7DF] dark:border-[#2F3443] hover:bg-[#F6F6F8] dark:hover:bg-[#1B1E28] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                          >
-                            {t.error.openInstagram}
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
-                        )}
-                      </div>
+                        {t.downloader.storiesOpenInstagram} (@{storiesUsername})
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
                     </div>
                   )}
 
-                  {!isLoading && !error && post && (
-                    <MediaResult
-                      post={post}
-                      filePrefix={config.filePrefix}
+                  {profileLoading && <ResultSkeleton ariaLabel={t.downloader.profileLoading} />}
+
+                  {!profileLoading && profileError && (
+                    <div
+                      role="alert"
+                      className="bg-white dark:bg-[#13151B] border border-[#FECDCA] dark:border-[#5E2326] rounded-2xl p-6 flex items-start gap-3.5"
+                    >
+                      <AlertCircle className="w-5 h-5 text-[#B42318] dark:text-[#F87171] shrink-0 mt-0.5" />
+                      <p className="text-sm text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
+                        {t.error.byCode[profileError.code] || profileError.error}
+                      </p>
+                    </div>
+                  )}
+
+                  {!profileLoading && !profileError && profileData && (
+                    <ProfileResult
+                      profile={profileData}
                       locale={locale}
                       t={t}
-                      onDownloadComplete={handleDownloadComplete}
-                      autoDownloadTrigger={autoDownloadTrigger}
+                      onSelectPost={handleSelectPostFromProfile}
                     />
                   )}
-                </div>
-              </section>
+                </section>
+              )}
             </div>
           )}
 

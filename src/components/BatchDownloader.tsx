@@ -43,6 +43,10 @@ export function BatchDownloader({
 }: BatchDownloaderProps) {
   const [rawText, setRawText] = useState('');
   const [fetching, setFetching] = useState(false);
+  const [fetchProgress, setFetchProgress] = useState<{ current: number; total: number } | null>(
+    null
+  );
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [results, setResults] = useState<BatchExtractItemResult[]>([]);
   const [selectedUrls, setSelectedUrls] = useState<Set<string>>(new Set());
@@ -55,8 +59,12 @@ export function BatchDownloader({
   const parsedUrls = useMemo(() => {
     const unique = new Set<string>();
     for (const line of rawText.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (trimmed) unique.add(trimmed);
+      const cleaned = line
+        .trim()
+        .replace(/^[<"'(]+/, '')
+        .replace(/[>"'`,;.)]+$/, '')
+        .trim();
+      if (cleaned) unique.add(cleaned);
     }
     return Array.from(unique).slice(0, maxUrls);
   }, [rawText, maxUrls]);
@@ -98,6 +106,10 @@ export function BatchDownloader({
     );
   }
 
+  async function sleep(ms: number) {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
   async function handleFetchBatch() {
     if (parsedUrls.length === 0) {
       setErrorMsg(t.batch.emptyNotice);
@@ -105,41 +117,66 @@ export function BatchDownloader({
     }
 
     setErrorMsg(null);
+    setSessionExpired(false);
     setFetching(true);
     setResults([]);
     setSelectedUrls(new Set());
     setRowStatus({});
     setThumbFailed({});
 
+    const collected: BatchExtractItemResult[] = [];
+    const nextSelected = new Set<string>();
+
     try {
-      const response = await fetch('/api/extract/batch', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
-        },
-        body: JSON.stringify({ urls: parsedUrls }),
-      });
+      for (let i = 0; i < parsedUrls.length; i += 1) {
+        const singleUrl = parsedUrls[i];
+        setFetchProgress({ current: i + 1, total: parsedUrls.length });
 
-      const payload = (await response.json()) as {
-        results?: BatchExtractItemResult[];
-        error?: string;
-      };
+        const response = await fetch('/api/extract/batch', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+          },
+          body: JSON.stringify({ urls: [singleUrl] }),
+        });
 
-      if (!response.ok || !payload.results) {
-        setErrorMsg(payload.error || t.error.fallback);
-        return;
+        const payload = (await response.json()) as {
+          results?: BatchExtractItemResult[];
+          error?: string;
+          code?: string;
+        };
+
+        if (response.status === 403 || payload.code === 'SESSION_EXPIRED') {
+          setSessionExpired(true);
+          setErrorMsg(null);
+          return;
+        }
+
+        if (!response.ok || !payload.results || payload.results.length === 0) {
+          collected.push({
+            inputUrl: singleUrl,
+            ok: false,
+            error: {
+              error: payload.error || t.error.fallback,
+              code: 'UPSTREAM_ERROR',
+            },
+          });
+        } else {
+          const item = payload.results[0];
+          collected.push(item);
+          if (item.ok && item.post) {
+            nextSelected.add(item.inputUrl);
+          }
+        }
+
+        setResults([...collected]);
+        setSelectedUrls(new Set(nextSelected));
       }
-
-      setResults(payload.results);
-      const nextSelected = new Set<string>();
-      for (const item of payload.results) {
-        if (item.ok && item.post) nextSelected.add(item.inputUrl);
-      }
-      setSelectedUrls(nextSelected);
     } catch {
       setErrorMsg(t.error.networkError);
     } finally {
+      setFetchProgress(null);
       setFetching(false);
     }
   }
@@ -147,7 +184,11 @@ export function BatchDownloader({
   async function downloadPostPrimary(inputUrl: string, post: ExtractedPost) {
     setRowStatus((prev) => ({ ...prev, [inputUrl]: 'downloading' }));
     try {
-      for (const item of post.items) {
+      for (let idx = 0; idx < post.items.length; idx += 1) {
+        const item = post.items[idx];
+        if (idx > 0) {
+          await sleep(450);
+        }
         const res = await fetch(`/api/media/${encodeURIComponent(item.mediaToken)}`);
         if (!res.ok) {
           throw new Error('DOWNLOAD_FAILED');
@@ -173,6 +214,9 @@ export function BatchDownloader({
     if (selectedReady.length === 0) return;
     for (let i = 0; i < selectedReady.length; i += 1) {
       const target = selectedReady[i];
+      if (i > 0) {
+        await sleep(450);
+      }
       setQueueProgress({ current: i + 1, total: selectedReady.length });
       await downloadPostPrimary(target.inputUrl, target.post);
     }
@@ -254,13 +298,38 @@ export function BatchDownloader({
             {fetching ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                {t.batch.fetching}
+                {fetchProgress
+                  ? t.batch.fetchingItem(fetchProgress.current, fetchProgress.total)
+                  : t.batch.fetching}
               </>
             ) : (
               t.batch.fetchAll
             )}
           </button>
         </div>
+
+        {sessionExpired && (
+          <div
+            role="alert"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#FEF3F2] dark:bg-[#2A1517] border border-[#FECDCA] dark:border-[#5E2326] rounded-xl p-4"
+          >
+            <div className="space-y-0.5">
+              <p className="text-xs font-semibold text-[#B42318] dark:text-[#FCA5A5]">
+                {t.batch.sessionExpiredTitle}
+              </p>
+              <p className="text-xs text-[#7A271A] dark:text-[#FDA4AF]">
+                {t.batch.sessionExpiredSubtitle}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onUnlockClick}
+              className="min-h-[38px] px-4 py-2 rounded-lg brand-gradient text-white text-xs font-semibold hover:brightness-95 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {t.batch.sessionExpiredCta}
+            </button>
+          </div>
+        )}
 
         {errorMsg && (
           <p

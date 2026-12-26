@@ -69,8 +69,20 @@ export function SalesLanding({
       ? config.proPlan.checkoutUrl
       : null;
 
-  const headline = config.tagline || t.sales.headline;
-  const subtitle = config.description || t.sales.subtitle;
+  const rawTagline = config.tagline.trim();
+  const isShortBrandCredit =
+    rawTagline.length > 0 && (rawTagline.length < 22 || /^by\s+/i.test(rawTagline));
+  const brandKicker = isShortBrandCredit ? rawTagline : null;
+  const headline = rawTagline && !isShortBrandCredit ? rawTagline : t.sales.headline;
+
+  const rawDescription = config.description.trim();
+  const subtitle =
+    rawDescription.length >= 38 ? rawDescription : t.sales.subtitle;
+  const launchOfferLabel = config.proPlan.launchOfferLabel || t.sales.launchOfferLabel;
+  const launchUrgencyText = config.proPlan.launchUrgencyText || t.sales.launchUrgencyText;
+  const hasDiscount =
+    Boolean(config.proPlan.originalPrice) &&
+    config.proPlan.originalPrice.trim() !== config.proPlan.price.trim();
 
   async function handleKeySubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -299,9 +311,14 @@ export function SalesLanding({
         {/* Hero Split */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
           <div className="lg:col-span-7 space-y-6">
-            <p className="text-xs font-semibold tracking-wide brand-accent-text">
-              {t.sales.eyebrow}
-            </p>
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold tracking-wide brand-accent-text">
+                {launchOfferLabel}
+              </p>
+              <p className="text-xs font-medium text-[#6B7280] dark:text-[#8E96A6]">
+                {brandKicker ? `${brandKicker} · ${t.sales.eyebrow}` : t.sales.eyebrow}
+              </p>
+            </div>
 
             <h1 className="font-display text-[clamp(2.1rem,4.4vw,3.35rem)] font-bold leading-[1.08] tracking-tight text-[#111216] dark:text-white [text-wrap:balance]">
               {headline}
@@ -342,7 +359,19 @@ export function SalesLanding({
               )}
             </div>
 
-            <p className="text-xs text-[#6B7280] dark:text-[#8E96A6]">{t.sales.deviceNote}</p>
+            <p className="text-xs text-[#6B7280] dark:text-[#8E96A6]">
+              {!isPro && hasDiscount ? (
+                <>
+                  {t.sales.fromPricePrefix}{' '}
+                  <span className="line-through tabular-nums">
+                    {config.proPlan.currency} {config.proPlan.originalPrice}
+                  </span>{' '}
+                  · {launchUrgencyText}
+                </>
+              ) : (
+                t.sales.deviceNote
+              )}
+            </p>
           </div>
 
           {/* Clean Product Preview Card */}
@@ -541,23 +570,40 @@ export function SalesLanding({
             {/* Pro Plan */}
             <div className="bg-white dark:bg-[#13151B] border-2 border-[#E1306C] rounded-2xl p-6 sm:p-8 flex flex-col justify-between gap-8">
               <div className="space-y-5">
-                <div>
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold tracking-wide brand-accent-text">
+                    {launchOfferLabel}
+                  </p>
                   <h3 className="font-display text-lg font-semibold text-[#111216] dark:text-white">
                     {t.sales.proPlanName}
                   </h3>
-                  <p className="text-sm text-[#5C6472] dark:text-[#9CA3B2] mt-1">
+                  <p className="text-sm text-[#5C6472] dark:text-[#9CA3B2]">
                     {t.sales.proPlanDesc}
                   </p>
                 </div>
 
-                <p className="flex items-baseline gap-1 font-display">
-                  <span className="text-4xl font-bold text-[#111216] dark:text-white tabular-nums">
-                    {config.proPlan.currency} {config.proPlan.price}
-                  </span>
-                  <span className="text-sm text-[#5C6472] dark:text-[#9CA3B2]">
-                    {config.proPlan.billingPeriod}
-                  </span>
-                </p>
+                <div className="space-y-1">
+                  {hasDiscount && (
+                    <p className="text-xs text-[#6B7280] dark:text-[#8E96A6] tabular-nums">
+                      {t.sales.fromPricePrefix}{' '}
+                      <span className="line-through">
+                        {config.proPlan.currency} {config.proPlan.originalPrice}
+                        {config.proPlan.billingPeriod}
+                      </span>
+                    </p>
+                  )}
+                  <p className="flex items-baseline gap-1 font-display">
+                    <span className="text-4xl font-bold text-[#111216] dark:text-white tabular-nums">
+                      {config.proPlan.currency} {config.proPlan.price}
+                    </span>
+                    <span className="text-sm text-[#5C6472] dark:text-[#9CA3B2]">
+                      {config.proPlan.billingPeriod}
+                    </span>
+                  </p>
+                  <p className="text-xs text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
+                    {launchUrgencyText}
+                  </p>
+                </div>
 
                 <ul className="space-y-3 pt-4 border-t border-[#ECEEF3] dark:border-[#232733]">
                   {t.sales.proFeatures.map((feat) => (
