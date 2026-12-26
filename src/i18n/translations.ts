@@ -23,6 +23,7 @@ export interface Translations {
     signOut: string;
     openDashboard: string;
     backToSite: string;
+    integrations: string;
   };
   controls: {
     languageLabel: string;
@@ -163,6 +164,13 @@ export interface Translations {
     publicStoryTitle: string;
     publicStoryNote: string;
     noRecentPosts: string;
+    highlightsTitle: string;
+    highlightsSubtitle: string;
+    highlightLoading: string;
+    highlightDownload: string;
+    highlightSaved: string;
+    highlightEmpty: string;
+    highlightError: string;
   };
   hero: {
     headline: string;
@@ -253,6 +261,34 @@ export interface Translations {
     minutesAgo: (m: number) => string;
     hoursAgo: (h: number) => string;
   };
+  integrations: {
+    title: string;
+    subtitle: string;
+    statusConnected: string;
+    statusDisconnected: string;
+    creditsLabel: (credits: number) => string;
+    keyLabel: string;
+    keyPlaceholder: string;
+    showKey: string;
+    hideKey: string;
+    saveButton: string;
+    savingButton: string;
+    removeButton: string;
+    savedNotice: string;
+    removedNotice: string;
+    emptyKeyError: string;
+    privacyNote: string;
+    benefitsTitle: string;
+    benefits: string[];
+    noKeyTitle: string;
+    noKeyBody: string;
+    signupCta: string;
+    docsCta: string;
+    bannerTitle: string;
+    bannerBody: string;
+    bannerConfigureCta: string;
+    bannerSignupCta: string;
+  };
   howItWorks: {
     title: string;
     steps: Array<{ title: string; body: string }>;
@@ -312,6 +348,7 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       signOut: 'Sair',
       openDashboard: 'Abrir painel',
       backToSite: 'Página inicial',
+      integrations: 'API ScrapeCreators',
     },
     controls: {
       languageLabel: 'Idioma',
@@ -562,6 +599,13 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       publicStoryNote:
         'Como o Instagram exige login para exibir Stories, abra diretamente no Instagram para assisti-los.',
       noRecentPosts: 'Nenhuma publicação pública recente foi retornada para este perfil.',
+      highlightsTitle: 'Destaques públicos (via ScrapeCreators)',
+      highlightsSubtitle: 'Clique em um destaque para carregar e baixar os vídeos e fotos em HD.',
+      highlightLoading: 'Carregando destaque...',
+      highlightDownload: 'Baixar',
+      highlightSaved: 'Salvo',
+      highlightEmpty: 'Nenhum item encontrado neste destaque.',
+      highlightError: 'Não foi possível carregar este destaque agora.',
     },
     hero: {
       headline: 'Baixar vídeo',
@@ -596,7 +640,9 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
         COPYRIGHT_RESTRICTED:
           'Este vídeo possui áudio ou conteúdo protegido por direitos autorais no Instagram e não é liberado para download público.',
         STORIES_REQUIRE_LOGIN:
-          'O Instagram exige login para acessar Stories e Destaques. Use a aba "Foto de perfil" para salvar a foto HD e publicações públicas recentes do perfil.',
+          'O Instagram exige login para acessar Stories e Destaques. Conecte sua chave da API ScrapeCreators no menu para baixar Destaques públicos, ou use a aba "Foto de perfil".',
+        SCRAPECREATORS_REQUIRED:
+          'Adicione sua chave da API ScrapeCreators no menu lateral para usar este recurso.',
         RATE_LIMITED: 'O Instagram limitou temporariamente as consultas. Aguarde e tente novamente.',
         UPSTREAM_ERROR:
           'Erro temporário ao buscar os dados da publicação. Tente novamente em instantes.',
@@ -672,6 +718,43 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       justNow: 'Agora',
       minutesAgo: (m) => `Há ${m} min`,
       hoursAgo: (h) => `Há ${h} h`,
+    },
+    integrations: {
+      title: 'Credencial da API ScrapeCreators',
+      subtitle:
+        'Conecte sua chave pessoal da ScrapeCreators para melhorar a estabilidade dos downloads de Reels, vídeos, perfis em HD e liberar o download de Destaques públicos.',
+      statusConnected: 'API conectada',
+      statusDisconnected: 'Nenhuma chave configurada',
+      creditsLabel: (credits) => `Créditos disponíveis: ${credits.toLocaleString('pt-BR')}`,
+      keyLabel: 'Sua chave da API (x-api-key)',
+      keyPlaceholder: 'Cole sua chave da ScrapeCreators...',
+      showKey: 'Mostrar chave',
+      hideKey: 'Ocultar chave',
+      saveButton: 'Salvar e validar',
+      savingButton: 'Validando...',
+      removeButton: 'Remover chave',
+      savedNotice: 'Chave validada e salva neste navegador.',
+      removedNotice: 'Chave removida deste navegador.',
+      emptyKeyError: 'Cole a sua chave da API ScrapeCreators antes de salvar.',
+      privacyNote:
+        'Sua credencial fica salva somente neste navegador e é enviada de forma segura pelo servidor apenas no momento da consulta — nunca fica gravada em banco de dados.',
+      benefitsTitle: 'O que sua chave ScrapeCreators libera',
+      benefits: [
+        'Extração direta e estável de Reels, vídeos, fotos e carrosséis',
+        'Foto de perfil em resolução máxima (HD)',
+        'Consulta e download de Destaques públicos (Highlights) do perfil',
+        'Fallback automático para o modo gratuito caso os créditos acabem',
+      ],
+      noKeyTitle: 'Ainda não tem uma chave da ScrapeCreators?',
+      noKeyBody:
+        'Crie sua conta na ScrapeCreators para gerar sua API Key e acompanhar seu saldo de créditos. Se preferir usar via MCP no seu editor de código, o guia oficial também está logo abaixo.',
+      signupCta: 'Criar conta na ScrapeCreators',
+      docsCta: 'Ver guia MCP oficial',
+      bannerTitle: 'Conecte sua API ScrapeCreators para baixar Destaques',
+      bannerBody:
+        'Sem a chave da API, apenas a foto de perfil HD e as publicações públicas recentes ficam disponíveis. Adicione sua credencial ou crie uma conta na ScrapeCreators.',
+      bannerConfigureCta: 'Configurar chave',
+      bannerSignupCta: 'Criar conta',
     },
     howItWorks: {
       title: 'Como funciona',
@@ -751,6 +834,7 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       signOut: 'Sign out',
       openDashboard: 'Open dashboard',
       backToSite: 'Home page',
+      integrations: 'ScrapeCreators API',
     },
     controls: {
       languageLabel: 'Language',
@@ -1001,6 +1085,13 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       publicStoryNote:
         'Because Instagram requires login to play Stories, open the profile directly on Instagram to watch them.',
       noRecentPosts: 'No recent public posts were returned for this profile.',
+      highlightsTitle: 'Public Highlights (via ScrapeCreators)',
+      highlightsSubtitle: 'Click any highlight to load and download its HD videos and photos.',
+      highlightLoading: 'Loading highlight...',
+      highlightDownload: 'Download',
+      highlightSaved: 'Saved',
+      highlightEmpty: 'No items found in this highlight.',
+      highlightError: 'Could not load this highlight right now.',
     },
     hero: {
       headline: 'Download video',
@@ -1035,7 +1126,9 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
         COPYRIGHT_RESTRICTED:
           'This video contains copyrighted audio or content restricted by Instagram and cannot be downloaded publicly.',
         STORIES_REQUIRE_LOGIN:
-          'Instagram requires login to access Stories and Highlights. Use the "Profile photo" tab to download the HD avatar and recent public posts instead.',
+          'Instagram requires login to access Stories and Highlights. Connect your ScrapeCreators API key in the sidebar to download public Highlights, or use the "Profile photo" tab.',
+        SCRAPECREATORS_REQUIRED:
+          'Add your ScrapeCreators API key in the sidebar menu to use this feature.',
         RATE_LIMITED: 'Instagram temporarily limited requests. Wait a moment and try again.',
         UPSTREAM_ERROR: 'Temporary error while fetching post details. Please try again shortly.',
       },
@@ -1109,6 +1202,43 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       justNow: 'Just now',
       minutesAgo: (m) => `${m} min ago`,
       hoursAgo: (h) => `${h} h ago`,
+    },
+    integrations: {
+      title: 'ScrapeCreators API Credential',
+      subtitle:
+        'Connect your personal ScrapeCreators API key for higher reliability on Reels, videos, HD profiles, and to unlock public Highlight downloads.',
+      statusConnected: 'API connected',
+      statusDisconnected: 'No key configured',
+      creditsLabel: (credits) => `Credits remaining: ${credits.toLocaleString('en-US')}`,
+      keyLabel: 'Your API key (x-api-key)',
+      keyPlaceholder: 'Paste your ScrapeCreators key...',
+      showKey: 'Show key',
+      hideKey: 'Hide key',
+      saveButton: 'Save & verify',
+      savingButton: 'Verifying...',
+      removeButton: 'Remove key',
+      savedNotice: 'API key verified and saved in this browser.',
+      removedNotice: 'API key removed from this browser.',
+      emptyKeyError: 'Paste your ScrapeCreators API key before saving.',
+      privacyNote:
+        'Your credential is stored only in this browser and forwarded through the server solely during requests — never persisted in a database.',
+      benefitsTitle: 'What your ScrapeCreators key unlocks',
+      benefits: [
+        'Reliable extraction for Reels, videos, photos, and carousels',
+        'Full HD profile pictures',
+        'Browse and download public profile Highlights',
+        'Automatic fallback to the free public mode if credits run out',
+      ],
+      noKeyTitle: "Don't have a ScrapeCreators key yet?",
+      noKeyBody:
+        'Create a ScrapeCreators account to generate your API key and track credits. You can also check the official MCP setup guide below.',
+      signupCta: 'Sign up at ScrapeCreators',
+      docsCta: 'View MCP guide',
+      bannerTitle: 'Connect your ScrapeCreators API to download Highlights',
+      bannerBody:
+        'Without an API key, only HD profile pictures and recent public posts are available. Add your credential or sign up at ScrapeCreators.',
+      bannerConfigureCta: 'Configure key',
+      bannerSignupCta: 'Sign up',
     },
     howItWorks: {
       title: 'How it works',
@@ -1188,6 +1318,7 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       signOut: 'Salir',
       openDashboard: 'Abrir panel',
       backToSite: 'Página principal',
+      integrations: 'API ScrapeCreators',
     },
     controls: {
       languageLabel: 'Idioma',
@@ -1438,6 +1569,13 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       publicStoryNote:
         'Como Instagram exige iniciar sesión para ver Stories, ábrelos directamente en Instagram.',
       noRecentPosts: 'No se encontraron publicaciones públicas recientes para este perfil.',
+      highlightsTitle: 'Destacados públicos (vía ScrapeCreators)',
+      highlightsSubtitle: 'Haz clic en un destacado para cargar y descargar sus videos y fotos en HD.',
+      highlightLoading: 'Cargando destacado...',
+      highlightDownload: 'Descargar',
+      highlightSaved: 'Guardado',
+      highlightEmpty: 'No se encontraron elementos en este destacado.',
+      highlightError: 'No se pudo cargar este destacado ahora.',
     },
     hero: {
       headline: 'Descargar video',
@@ -1472,7 +1610,9 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
         COPYRIGHT_RESTRICTED:
           'Este video tiene audio o contenido protegido por derechos de autor en Instagram y no se libera para descarga pública.',
         STORIES_REQUIRE_LOGIN:
-          'Instagram exige inicio de sesión para acceder a Stories y Destacados. Usa la pestaña "Foto de perfil" para descargar la foto HD y publicaciones públicas recientes.',
+          'Instagram exige inicio de sesión para acceder a Stories y Destacados. Conecta tu clave de la API ScrapeCreators en el menú para descargar Destacados públicos, o usa "Foto de perfil".',
+        SCRAPECREATORS_REQUIRED:
+          'Agrega tu clave de la API ScrapeCreators en el menú lateral para usar esta función.',
         RATE_LIMITED: 'Instagram limitó temporalmente las consultas. Espera un momento y reintenta.',
         UPSTREAM_ERROR:
           'Error temporal al obtener los datos de la publicación. Inténtalo en unos segundos.',
@@ -1547,6 +1687,43 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       justNow: 'Ahora',
       minutesAgo: (m) => `Hace ${m} min`,
       hoursAgo: (h) => `Hace ${h} h`,
+    },
+    integrations: {
+      title: 'Credencial de la API ScrapeCreators',
+      subtitle:
+        'Conecta tu clave personal de ScrapeCreators para mayor estabilidad en Reels, videos, perfiles en HD y desbloquear la descarga de Destacados públicos.',
+      statusConnected: 'API conectada',
+      statusDisconnected: 'Sin clave configurada',
+      creditsLabel: (credits) => `Créditos disponibles: ${credits.toLocaleString('es-ES')}`,
+      keyLabel: 'Tu clave de API (x-api-key)',
+      keyPlaceholder: 'Pega tu clave de ScrapeCreators...',
+      showKey: 'Mostrar clave',
+      hideKey: 'Ocultar clave',
+      saveButton: 'Guardar y validar',
+      savingButton: 'Validando...',
+      removeButton: 'Eliminar clave',
+      savedNotice: 'Clave validada y guardada en este navegador.',
+      removedNotice: 'Clave eliminada de este navegador.',
+      emptyKeyError: 'Pega tu clave de la API ScrapeCreators antes de guardar.',
+      privacyNote:
+        'Tu credencial se guarda solo en este navegador y se envía por el servidor únicamente durante cada consulta — nunca se almacena en base de datos.',
+      benefitsTitle: 'Qué desbloquea tu clave de ScrapeCreators',
+      benefits: [
+        'Extracción estable de Reels, videos, fotos y carruseles',
+        'Foto de perfil en máxima resolución (HD)',
+        'Consulta y descarga de Destacados públicos (Highlights)',
+        'Respaldo automático al modo gratuito si se agotan los créditos',
+      ],
+      noKeyTitle: '¿Aún no tienes una clave de ScrapeCreators?',
+      noKeyBody:
+        'Crea tu cuenta en ScrapeCreators para generar tu API Key y gestionar tus créditos. Abajo también tienes la guía oficial de MCP.',
+      signupCta: 'Crear cuenta en ScrapeCreators',
+      docsCta: 'Ver guía MCP oficial',
+      bannerTitle: 'Conecta tu API ScrapeCreators para descargar Destacados',
+      bannerBody:
+        'Sin clave de API solo se muestran la foto de perfil HD y publicaciones recientes. Agrega tu credencial o regístrate en ScrapeCreators.',
+      bannerConfigureCta: 'Configurar clave',
+      bannerSignupCta: 'Registrarse',
     },
     howItWorks: {
       title: 'Cómo funciona',

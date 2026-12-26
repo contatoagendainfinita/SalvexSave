@@ -1,7 +1,7 @@
 export type MediaKind = 'video' | 'image';
 export type AppLocale = 'pt-BR' | 'en' | 'es';
 export type ThemePreference = 'light' | 'dark' | 'system';
-export type AppView = 'home' | 'downloader' | 'batch' | 'history' | 'guide';
+export type AppView = 'home' | 'downloader' | 'batch' | 'history' | 'integrations' | 'guide';
 export type DownloaderTab = 'post' | 'profile' | 'stories';
 
 export interface PublicAppConfig {
@@ -90,6 +90,7 @@ export interface ExtractedPost {
   } | null;
   items: ExtractedMediaItem[];
   fetchedAt: number;
+  source?: 'embed' | 'scrapecreators';
 }
 
 export interface ProfileRecentPost {
@@ -104,6 +105,24 @@ export interface ProfileRecentPost {
   height: number | null;
 }
 
+export interface ProfileHighlightSummary {
+  id: string;
+  title: string;
+  coverToken: string | null;
+}
+
+export interface HighlightMediaItem {
+  id: string;
+  kind: MediaKind;
+  mediaToken: string;
+  thumbnailToken: string | null;
+  width: number | null;
+  height: number | null;
+  durationSec: number | null;
+  mimeType: string;
+  filename: string;
+}
+
 export interface ExtractedProfile {
   username: string;
   fullName: string;
@@ -116,7 +135,15 @@ export interface ExtractedProfile {
   avatarFilename: string;
   avatarSizeBytes: number | null;
   recentPosts: ProfileRecentPost[];
+  highlights?: ProfileHighlightSummary[];
+  source?: 'embed' | 'scrapecreators';
   fetchedAt: number;
+}
+
+export interface ScrapeCreatorsVerifyResponse {
+  ok: boolean;
+  creditsRemaining: number | null;
+  error?: string;
 }
 
 export interface ExtractErrorPayload {
@@ -127,6 +154,7 @@ export interface ExtractErrorPayload {
     | 'PRIVATE_OR_RESTRICTED'
     | 'COPYRIGHT_RESTRICTED'
     | 'STORIES_REQUIRE_LOGIN'
+    | 'SCRAPECREATORS_REQUIRED'
     | 'RATE_LIMITED'
     | 'UPSTREAM_ERROR';
   canonicalUrl?: string;

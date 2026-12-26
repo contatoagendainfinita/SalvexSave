@@ -17,7 +17,9 @@ import type {
   ExtractedMediaItem,
   ExtractedPost,
   ExtractedProfile,
+  HighlightMediaItem,
   MediaKind,
+  ProfileHighlightSummary,
   ProfileRecentPost,
   PublicAppConfig,
   ThemePreference,
@@ -1045,8 +1047,329 @@ async function fetchProfileEmbedHtml(
   }
 }
 
+const SCRAPECREATORS_API_BASE = 'https://api.scrapecreators.com';
+
+function sanitizeApiKeyCandidate(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed.length < 8 || trimmed.length > 256) return null;
+  if (!/^[\x21-\x7E]+$/.test(trimmed)) return null;
+  return trimmed;
+}
+
+function resolveScrapeCreatorsKey(req: Request): string | null {
+  const headerVal = req.headers['x-scrapecreators-key'];
+  const fromHeader = sanitizeApiKeyCandidate(Array.isArray(headerVal) ? headerVal[0] : headerVal);
+  if (fromHeader) return fromHeader;
+  return sanitizeApiKeyCandidate(process.env.SCRAPECREATORS_API_KEY);
+}
+
+async function fetchScrapeCreatorsJson<T>(
+  apiPath: string,
+  apiKey: string
+): Promise<{ status: number; data: T | null }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${SCRAPECREATORS_API_BASE}${apiPath}`, {
+      method: 'GET',
+      headers: {
+        'x-api-key': apiKey,
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    const text = await readBoundedText(response, MAX_HTML_BYTES * 2);
+    let parsed: T | null = null;
+    try {
+      parsed = JSON.parse(text) as T;
+    } catch {
+      parsed = null;
+    }
+    return { status: response.status, data: parsed };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface ScrapeCreatorsPostPayload {
+  data?: {
+    xdt_shortcode_media?: EmbedNode;
+  };
+  success?: boolean;
+  message?: string;
+}
+
+interface ScrapeCreatorsProfilePayload {
+  success?: boolean;
+  credits_remaining?: number;
+  data?: {
+    user?: {
+      username?: string;
+      full_name?: string;
+      is_verified?: boolean;
+      verified?: boolean;
+      profile_pic_url_hd?: string;
+      profile_pic_url?: string;
+      hd_profile_pic_url_info?: { url?: string };
+      edge_followed_by?: { count?: number };
+      edge_owner_to_timeline_media?: {
+        count?: number;
+        edges?: Array<{ node?: EmbedNode }>;
+      };
+    };
+  };
+}
+
+interface ScrapeCreatorsHighlightsPayload {
+  success?: boolean;
+  highlights?: Array<{
+    id?: string;
+    title?: string;
+    cover_media_cropped_thumbnail?: { url?: string };
+    cover_media?: { thumbnail_src?: string | null };
+  }>;
+}
+
+interface ScrapeCreatorsHighlightDetailPayload {
+  success?: boolean;
+  items?: Array<{
+    id?: string;
+    pk?: string;
+    code?: string;
+    media_type?: number;
+    original_width?: number;
+    original_height?: number;
+    video_duration?: number;
+    video_versions?: Array<{ url?: string; width?: number; height?: number }>;
+    image_versions2?: { candidates?: Array<{ url?: string; width?: number; height?: number }> };
+  }>;
+}
+
+async function extractHighlightsList(
+  username: string,
+  apiKey: string
+): Promise<ProfileHighlightSummary[]> {
+  try {
+    const res = await fetchScrapeCreatorsJson<ScrapeCreatorsHighlightsPayload>(
+      `/v1/instagram/user/highlights?handle=${encodeURIComponent(username)}`,
+      apiKey
+    );
+    if (res.status !== 200 || !Array.isArray(res.data?.highlights)) return [];
+    const list: ProfileHighlightSummary[] = [];
+    for (const h of res.data.highlights.slice(0, 10)) {
+      const rawId = typeof h.id === 'string' ? h.id.trim() : '';
+      if (!rawId) continue;
+      const normalizedId = rawId.startsWith('highlight:') ? rawId : `highlight:${rawId}`;
+      const coverCandidate =
+        h.cover_media_cropped_thumbnail?.url || h.cover_media?.thumbnail_src || null;
+      const coverUrl =
+        coverCandidate && isSafeHttpsCdnCandidate(coverCandidate) ? coverCandidate : null;
+      const coverToken = coverUrl
+        ? registerMediaToken(
+            coverUrl,
+            'image',
+            `${FILE_PREFIX}-highlight-cover.jpg`,
+            'image/jpeg'
+          )
+        : null;
+      list.push({
+        id: normalizedId,
+        title: (h.title || '').trim().slice(0, 60) || 'Destaque',
+        coverToken,
+      });
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+async function extractHighlightItems(
+  rawId: string,
+  apiKey: string
+): Promise<
+  { status: 200; items: HighlightMediaItem[] } | { status: number; error: ExtractErrorPayload }
+> {
+  const cleaned = rawId.trim();
+  const normalized = cleaned.startsWith('highlight:') ? cleaned : `highlight:${cleaned}`;
+  if (!/^highlight:\d{5,32}$/.test(normalized)) {
+    return {
+      status: 400,
+      error: {
+        error: 'Identificador de destaque inválido.',
+        code: 'INVALID_URL',
+      },
+    };
+  }
+  try {
+    const res = await fetchScrapeCreatorsJson<ScrapeCreatorsHighlightDetailPayload>(
+      `/v1/instagram/user/highlight/detail?id=${encodeURIComponent(normalized)}`,
+      apiKey
+    );
+    if (res.status === 401 || res.status === 403) {
+      return {
+        status: 401,
+        error: {
+          error: 'Chave da API ScrapeCreators inválida ou sem créditos.',
+          code: 'SCRAPECREATORS_REQUIRED',
+        },
+      };
+    }
+    if (res.status !== 200 || !Array.isArray(res.data?.items)) {
+      return {
+        status: 502,
+        error: {
+          error: 'Não foi possível carregar os itens deste destaque.',
+          code: 'UPSTREAM_ERROR',
+        },
+      };
+    }
+    const items: HighlightMediaItem[] = [];
+    for (let i = 0; i < res.data.items.length; i += 1) {
+      const entry = res.data.items[i];
+      const videoBest = (entry.video_versions || [])
+        .filter((v) => v.url && isSafeHttpsCdnCandidate(v.url))
+        .sort((a, b) => (b.width || 0) * (b.height || 0) - (a.width || 0) * (a.height || 0))[0];
+      const imageBest = (entry.image_versions2?.candidates || [])
+        .filter((c) => c.url && isSafeHttpsCdnCandidate(c.url))
+        .sort((a, b) => (b.width || 0) * (b.height || 0) - (a.width || 0) * (a.height || 0))[0];
+      const isVideo = entry.media_type === 2 && Boolean(videoBest?.url);
+      const mediaUrl = isVideo ? videoBest!.url! : imageBest?.url;
+      if (!mediaUrl) continue;
+      const slug = (entry.code || entry.pk || `item-${i + 1}`).replace(/[^A-Za-z0-9_-]/g, '');
+      const filename = `${FILE_PREFIX}-destaque-${slug}.${isVideo ? 'mp4' : 'jpg'}`;
+      const mimeType = isVideo ? 'video/mp4' : 'image/jpeg';
+      const mediaToken = registerMediaToken(
+        mediaUrl,
+        isVideo ? 'video' : 'image',
+        filename,
+        mimeType
+      );
+      const thumbnailToken = imageBest?.url
+        ? registerMediaToken(
+            imageBest.url,
+            'image',
+            `${FILE_PREFIX}-destaque-${slug}-thumb.jpg`,
+            'image/jpeg'
+          )
+        : null;
+      items.push({
+        id: entry.id || `${normalized}-${i}`,
+        kind: isVideo ? 'video' : 'image',
+        mediaToken,
+        thumbnailToken,
+        width: (isVideo ? videoBest?.width : imageBest?.width) ?? entry.original_width ?? null,
+        height: (isVideo ? videoBest?.height : imageBest?.height) ?? entry.original_height ?? null,
+        durationSec: typeof entry.video_duration === 'number' ? entry.video_duration : null,
+        mimeType,
+        filename,
+      });
+    }
+    return { status: 200, items };
+  } catch {
+    return {
+      status: 502,
+      error: {
+        error: 'Falha de comunicação com a API ScrapeCreators.',
+        code: 'UPSTREAM_ERROR',
+      },
+    };
+  }
+}
+
+async function extractProfileViaScrapeCreators(
+  username: string,
+  apiKey: string
+): Promise<ExtractedProfile | null> {
+  try {
+    const res = await fetchScrapeCreatorsJson<ScrapeCreatorsProfilePayload>(
+      `/v1/instagram/profile?handle=${encodeURIComponent(username)}`,
+      apiKey
+    );
+    const user = res.data?.data?.user;
+    if (res.status !== 200 || !user?.username) return null;
+
+    const resolvedUsername = user.username.trim();
+    const avatarCandidate =
+      user.hd_profile_pic_url_info?.url ||
+      user.profile_pic_url_hd ||
+      user.profile_pic_url ||
+      null;
+    const avatarUrl =
+      avatarCandidate && isSafeHttpsCdnCandidate(avatarCandidate) ? avatarCandidate : null;
+    const avatarFilename = `${FILE_PREFIX}-${resolvedUsername}-perfil.jpg`;
+    const [avatarSizeBytes, highlights] = await Promise.all([
+      avatarUrl ? fetchMediaContentLength(avatarUrl) : Promise.resolve(null),
+      extractHighlightsList(resolvedUsername, apiKey),
+    ]);
+    const avatarToken = avatarUrl
+      ? registerMediaToken(avatarUrl, 'image', avatarFilename, 'image/jpeg')
+      : null;
+
+    const rawEdges = user.edge_owner_to_timeline_media?.edges || [];
+    const recentPosts: ProfileRecentPost[] = [];
+    for (const edge of rawEdges.slice(0, 6)) {
+      const node = edge?.node;
+      if (!node?.shortcode) continue;
+      const thumbUrl = pickBestResourceUrl(
+        node.display_url || node.thumbnail_src,
+        node.display_resources || node.thumbnail_resources
+      );
+      const thumbnailToken = thumbUrl
+        ? registerMediaToken(
+            thumbUrl,
+            'image',
+            `${FILE_PREFIX}-${node.shortcode}-thumb.jpg`,
+            'image/jpeg'
+          )
+        : null;
+      const caption = node.edge_media_to_caption?.edges?.[0]?.node?.text?.trim() ?? '';
+      const likesRaw = node.edge_liked_by?.count ?? node.edge_media_preview_like?.count;
+      recentPosts.push({
+        shortcode: node.shortcode,
+        canonicalUrl: `https://www.instagram.com/p/${node.shortcode}/`,
+        isVideo: Boolean(node.is_video),
+        thumbnailToken,
+        captionPreview: caption.replace(/\s+/g, ' ').slice(0, 90),
+        likesCount: typeof likesRaw === 'number' ? likesRaw : null,
+        commentsCount:
+          typeof node.edge_media_to_comment?.count === 'number'
+            ? node.edge_media_to_comment.count
+            : null,
+        width: node.dimensions?.width ?? null,
+        height: node.dimensions?.height ?? null,
+      });
+    }
+
+    return {
+      username: resolvedUsername,
+      fullName: user.full_name?.trim() || resolvedUsername,
+      isVerified: Boolean(user.is_verified || user.verified),
+      followersCount:
+        typeof user.edge_followed_by?.count === 'number' ? user.edge_followed_by.count : null,
+      postsCount:
+        typeof user.edge_owner_to_timeline_media?.count === 'number'
+          ? user.edge_owner_to_timeline_media.count
+          : null,
+      hasPublicStory: highlights.length > 0,
+      canonicalUrl: `https://www.instagram.com/${resolvedUsername}/`,
+      avatarToken,
+      avatarFilename,
+      avatarSizeBytes,
+      recentPosts,
+      highlights,
+      source: 'scrapecreators',
+      fetchedAt: Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+
 async function extractInstagramProfile(
-  rawInput: string
+  rawInput: string,
+  scrapeCreatorsKey?: string | null
 ): Promise<
   { status: 200; profile: ExtractedProfile } | { status: number; error: ExtractErrorPayload }
 > {
@@ -1059,6 +1382,13 @@ async function extractInstagramProfile(
         code: 'INVALID_URL',
       },
     };
+  }
+
+  if (scrapeCreatorsKey) {
+    const scProfile = await extractProfileViaScrapeCreators(username, scrapeCreatorsKey);
+    if (scProfile) {
+      return { status: 200, profile: scProfile };
+    }
   }
 
   const canonicalUrl = `https://www.instagram.com/${username}/`;
@@ -1178,7 +1508,8 @@ async function extractInstagramProfile(
 }
 
 async function extractInstagramPost(
-  rawUrl: string
+  rawUrl: string,
+  scrapeCreatorsKey?: string | null
 ): Promise<{ status: 200; post: ExtractedPost } | { status: number; error: ExtractErrorPayload }> {
   const storyCheck = isStoryOrHighlightUrl(rawUrl);
   if (storyCheck.isStory) {
@@ -1203,6 +1534,24 @@ async function extractInstagramPost(
         code: 'INVALID_URL',
       },
     };
+  }
+
+  if (scrapeCreatorsKey) {
+    try {
+      const scRes = await fetchScrapeCreatorsJson<ScrapeCreatorsPostPayload>(
+        `/v1/instagram/post?url=${encodeURIComponent(parsed.canonicalUrl)}`,
+        scrapeCreatorsKey
+      );
+      const scNode = scRes.data?.data?.xdt_shortcode_media;
+      if (scRes.status === 200 && scNode) {
+        const extracted = await buildExtractedPost(parsed, scNode);
+        if (extracted) {
+          return { status: 200, post: { ...extracted, source: 'scrapecreators' } };
+        }
+      }
+    } catch {
+      // Fall back gracefully to public embed extraction.
+    }
   }
 
   try {
@@ -1403,6 +1752,76 @@ app.post('/api/auth/verify-key', (req: Request, res: Response) => {
   });
 });
 
+app.post('/api/integrations/scrapecreators/verify', async (req: Request, res: Response) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit('extract', ip, EXTRACT_RATE_LIMIT)) {
+    res.status(429).json({
+      ok: false,
+      creditsRemaining: null,
+      error: 'Muitas tentativas em sequência. Aguarde alguns segundos.',
+    });
+    return;
+  }
+
+  const apiKey = sanitizeApiKeyCandidate(req.body?.apiKey);
+  if (!apiKey) {
+    res.status(400).json({
+      ok: false,
+      creditsRemaining: null,
+      error: 'Informe uma chave válida da API ScrapeCreators.',
+    });
+    return;
+  }
+
+  try {
+    const check = await fetchScrapeCreatorsJson<{
+      creditCount?: number;
+      credits?: number;
+      credits_remaining?: number;
+      remaining?: number;
+      success?: boolean;
+    }>('/v1/account/credit-balance', apiKey);
+
+    if (check.status === 401 || check.status === 403) {
+      res.status(401).json({
+        ok: false,
+        creditsRemaining: null,
+        error: 'Chave da API ScrapeCreators inválida ou revogada.',
+      });
+      return;
+    }
+
+    if (check.status !== 200) {
+      res.status(502).json({
+        ok: false,
+        creditsRemaining: null,
+        error: 'Não foi possível validar a chave agora. Tente novamente em instantes.',
+      });
+      return;
+    }
+
+    const d = check.data || {};
+    const balance =
+      typeof d.creditCount === 'number'
+        ? d.creditCount
+        : typeof d.credits_remaining === 'number'
+          ? d.credits_remaining
+          : typeof d.credits === 'number'
+            ? d.credits
+            : typeof d.remaining === 'number'
+              ? d.remaining
+              : null;
+
+    res.json({ ok: true, creditsRemaining: balance });
+  } catch {
+    res.status(502).json({
+      ok: false,
+      creditsRemaining: null,
+      error: 'Falha de conexão com a ScrapeCreators.',
+    });
+  }
+});
+
 app.post('/api/extract', async (req: Request, res: Response) => {
   const ip = req.ip || 'unknown';
   if (!checkRateLimit('extract', ip, EXTRACT_RATE_LIMIT)) {
@@ -1414,7 +1833,8 @@ app.post('/api/extract', async (req: Request, res: Response) => {
   }
 
   const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
-  const result = await extractInstagramPost(rawUrl);
+  const scKey = resolveScrapeCreatorsKey(req);
+  const result = await extractInstagramPost(rawUrl, scKey);
   if ('post' in result) {
     res.json(result.post);
   } else {
@@ -1438,9 +1858,38 @@ app.post('/api/extract/profile', async (req: Request, res: Response) => {
       : typeof req.body?.url === 'string'
         ? req.body.url
         : '';
-  const result = await extractInstagramProfile(rawInput);
+  const scKey = resolveScrapeCreatorsKey(req);
+  const result = await extractInstagramProfile(rawInput, scKey);
   if ('profile' in result) {
     res.json(result.profile);
+  } else {
+    sendExtractError(res, result.status, result.error);
+  }
+});
+
+app.post('/api/extract/highlight', async (req: Request, res: Response) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit('extract', ip, EXTRACT_RATE_LIMIT)) {
+    sendExtractError(res, 429, {
+      error: 'Muitas tentativas em sequência. Aguarde alguns segundos e tente novamente.',
+      code: 'RATE_LIMITED',
+    });
+    return;
+  }
+
+  const scKey = resolveScrapeCreatorsKey(req);
+  if (!scKey) {
+    sendExtractError(res, 401, {
+      error: 'Conecte sua chave da API ScrapeCreators no menu para baixar Destaques.',
+      code: 'SCRAPECREATORS_REQUIRED',
+    });
+    return;
+  }
+
+  const rawId = typeof req.body?.id === 'string' ? req.body.id : '';
+  const result = await extractHighlightItems(rawId, scKey);
+  if ('items' in result) {
+    res.json({ items: result.items });
   } else {
     sendExtractError(res, result.status, result.error);
   }
@@ -1479,9 +1928,10 @@ app.post('/api/extract/batch', async (req: Request, res: Response) => {
     )
   ).slice(0, MAX_BATCH_URLS);
 
+  const scKey = resolveScrapeCreatorsKey(req);
   const results: BatchExtractItemResult[] = [];
   for (const inputUrl of uniqueUrls) {
-    const resItem = await extractInstagramPost(inputUrl);
+    const resItem = await extractInstagramPost(inputUrl, scKey);
     if ('post' in resItem) {
       results.push({ inputUrl, ok: true, post: resItem.post });
     } else {

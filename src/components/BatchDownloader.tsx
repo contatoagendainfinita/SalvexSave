@@ -21,6 +21,7 @@ import { formatBytes, formatDimensions, formatDuration } from '../utils/format.t
 interface BatchDownloaderProps {
   isPro: boolean;
   sessionToken: string | null;
+  scrapeCreatorsKey?: string;
   maxUrls: number;
   referenceUrl: string;
   locale: AppLocale;
@@ -34,6 +35,7 @@ type RowDownloadState = 'idle' | 'downloading' | 'done' | 'error';
 export function BatchDownloader({
   isPro,
   sessionToken,
+  scrapeCreatorsKey,
   maxUrls,
   referenceUrl,
   locale,
@@ -137,6 +139,9 @@ export function BatchDownloader({
           headers: {
             'Content-Type': 'application/json',
             ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+            ...(scrapeCreatorsKey?.trim()
+              ? { 'X-ScrapeCreators-Key': scrapeCreatorsKey.trim() }
+              : {}),
           },
           body: JSON.stringify({ urls: [singleUrl] }),
         });

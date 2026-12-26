@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   BadgeCheck,
   Check,
@@ -9,9 +9,15 @@ import {
   Image as ImageIcon,
   Info,
   Loader2,
+  Sparkles,
   User,
 } from 'lucide-react';
-import type { AppLocale, ExtractedProfile } from '../../shared/types.ts';
+import type {
+  AppLocale,
+  ExtractedProfile,
+  HighlightMediaItem,
+  ProfileHighlightSummary,
+} from '../../shared/types.ts';
 import type { Translations } from '../i18n/translations.ts';
 import { formatBytes, formatCompactCount, isValidHttpUrl } from '../utils/format.ts';
 
@@ -19,15 +25,43 @@ interface ProfileResultProps {
   profile: ExtractedProfile;
   locale: AppLocale;
   t: Translations;
+  scrapeCreatorsKey?: string;
   onSelectPost: (canonicalUrl: string) => void;
 }
 
 type DownloadState = 'idle' | 'downloading' | 'done' | 'error';
 
-export function ProfileResult({ profile, locale, t, onSelectPost }: ProfileResultProps) {
+export function ProfileResult({
+  profile,
+  locale,
+  t,
+  scrapeCreatorsKey,
+  onSelectPost,
+}: ProfileResultProps) {
   const [avatarStatus, setAvatarStatus] = useState<DownloadState>('idle');
   const [avatarImgFailed, setAvatarImgFailed] = useState(false);
   const [failedPosts, setFailedPosts] = useState<Record<string, boolean>>({});
+  const [failedHighlightCovers, setFailedHighlightCovers] = useState<Record<string, boolean>>({});
+  const [failedHighlightItems, setFailedHighlightItems] = useState<Record<string, boolean>>({});
+  const [activeHighlight, setActiveHighlight] = useState<ProfileHighlightSummary | null>(null);
+  const [highlightLoading, setHighlightLoading] = useState(false);
+  const [highlightError, setHighlightError] = useState<string | null>(null);
+  const [highlightItems, setHighlightItems] = useState<HighlightMediaItem[]>([]);
+  const [highlightDownloadStatus, setHighlightDownloadStatus] = useState<
+    Record<string, DownloadState>
+  >({});
+
+  useEffect(() => {
+    setAvatarStatus('idle');
+    setAvatarImgFailed(false);
+    setActiveHighlight(null);
+    setHighlightLoading(false);
+    setHighlightError(null);
+    setHighlightItems([]);
+    setHighlightDownloadStatus({});
+  }, [profile.username]);
+
+  const highlights = profile.highlights ?? [];
 
   const avatarThumbUrl = profile.avatarToken
     ? `/api/thumb/${encodeURIComponent(profile.avatarToken)}`
@@ -53,6 +87,65 @@ export function ProfileResult({ profile, locale, t, onSelectPost }: ProfileResul
       setAvatarStatus('done');
     } catch {
       setAvatarStatus('error');
+    }
+  }
+
+  async function handleSelectHighlight(highlight: ProfileHighlightSummary) {
+    if (highlightLoading && activeHighlight?.id === highlight.id) return;
+    setActiveHighlight(highlight);
+    setHighlightError(null);
+    setHighlightItems([]);
+    setHighlightLoading(true);
+    try {
+      const response = await fetch('/api/extract/highlight', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(scrapeCreatorsKey?.trim()
+            ? { 'X-ScrapeCreators-Key': scrapeCreatorsKey.trim() }
+            : {}),
+        },
+        body: JSON.stringify({ id: highlight.id }),
+      });
+      const payload = (await response.json()) as {
+        items?: HighlightMediaItem[];
+        error?: string;
+        code?: string;
+      };
+      if (!response.ok || !Array.isArray(payload.items)) {
+        const msg =
+          payload.code === 'SCRAPECREATORS_REQUIRED'
+            ? t.error.byCode.SCRAPECREATORS_REQUIRED
+            : payload.error || t.profile.highlightError;
+        setHighlightError(msg);
+        return;
+      }
+      setHighlightItems(payload.items);
+    } catch {
+      setHighlightError(t.profile.highlightError);
+    } finally {
+      setHighlightLoading(false);
+    }
+  }
+
+  async function handleDownloadHighlightItem(item: HighlightMediaItem) {
+    if (highlightDownloadStatus[item.id] === 'downloading') return;
+    setHighlightDownloadStatus((prev) => ({ ...prev, [item.id]: 'downloading' }));
+    try {
+      const response = await fetch(`/api/media/${encodeURIComponent(item.mediaToken)}`);
+      if (!response.ok) throw new Error('HIGHLIGHT_DOWNLOAD_FAILED');
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = item.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+      setHighlightDownloadStatus((prev) => ({ ...prev, [item.id]: 'done' }));
+    } catch {
+      setHighlightDownloadStatus((prev) => ({ ...prev, [item.id]: 'error' }));
     }
   }
 
@@ -186,6 +279,162 @@ export function ProfileResult({ profile, locale, t, onSelectPost }: ProfileResul
           </div>
         )}
       </div>
+
+      {/* Public Story Highlights (when loaded via ScrapeCreators API) */}
+      {highlights.length > 0 && (
+        <div className="bg-white dark:bg-[#13151B] border border-[#E4E6EC] dark:border-[#242834] rounded-2xl p-5 sm:p-6 space-y-5">
+          <div className="space-y-1">
+            <h3 className="font-display text-base sm:text-lg font-bold text-[#111216] dark:text-white flex items-center gap-2">
+              <Sparkles className="w-4.5 h-4.5 brand-accent-text shrink-0" />
+              {t.profile.highlightsTitle}
+            </h3>
+            <p className="text-xs sm:text-sm text-[#5C6472] dark:text-[#9CA3B2]">
+              {t.profile.highlightsSubtitle}
+            </p>
+          </div>
+
+          <div className="flex items-start gap-3 overflow-x-auto pb-2">
+            {highlights.map((hl) => {
+              const coverUrl = hl.coverToken
+                ? `/api/thumb/${encodeURIComponent(hl.coverToken)}`
+                : null;
+              const isSelected = activeHighlight?.id === hl.id;
+              return (
+                <button
+                  key={hl.id}
+                  type="button"
+                  onClick={() => void handleSelectHighlight(hl)}
+                  className="flex flex-col items-center gap-2 w-20 shrink-0 group cursor-pointer"
+                >
+                  <div
+                    className={`w-16 h-16 rounded-full p-0.5 transition-all ${
+                      isSelected
+                        ? 'brand-gradient scale-[1.03]'
+                        : 'bg-[#D4D7DF] dark:bg-[#2F3443] group-hover:bg-[#E1306C]'
+                    }`}
+                  >
+                    <div className="w-full h-full rounded-full overflow-hidden bg-[#F1F2F6] dark:bg-[#191C24] flex items-center justify-center">
+                      {coverUrl && !failedHighlightCovers[hl.id] ? (
+                        <img
+                          src={coverUrl}
+                          alt={hl.title}
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedHighlightCovers((prev) => ({ ...prev, [hl.id]: true }))
+                          }
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Sparkles className="w-5 h-5 text-[#9CA3B2]" />
+                      )}
+                    </div>
+                  </div>
+                  <span
+                    className={`text-xs text-center line-clamp-2 leading-tight ${
+                      isSelected
+                        ? 'font-semibold text-[#111216] dark:text-white'
+                        : 'text-[#5C6472] dark:text-[#9CA3B2]'
+                    }`}
+                  >
+                    {hl.title}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {activeHighlight && (
+            <div className="pt-4 border-t border-[#ECEEF3] dark:border-[#232733] space-y-4">
+              {highlightLoading && (
+                <div className="flex items-center gap-2 text-sm text-[#5C6472] dark:text-[#9CA3B2]">
+                  <Loader2 className="w-4 h-4 animate-spin brand-accent-text" />
+                  <span>{t.profile.highlightLoading}</span>
+                </div>
+              )}
+
+              {!highlightLoading && highlightError && (
+                <p role="alert" className="text-xs text-[#B42318] dark:text-[#FCA5A5]">
+                  {highlightError}
+                </p>
+              )}
+
+              {!highlightLoading && !highlightError && highlightItems.length === 0 && (
+                <p className="text-xs text-[#5C6472] dark:text-[#9CA3B2]">
+                  {t.profile.highlightEmpty}
+                </p>
+              )}
+
+              {!highlightLoading && !highlightError && highlightItems.length > 0 && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                  {highlightItems.map((item) => {
+                    const thumbUrl = item.thumbnailToken
+                      ? `/api/thumb/${encodeURIComponent(item.thumbnailToken)}`
+                      : null;
+                    const itemState = highlightDownloadStatus[item.id] || 'idle';
+                    return (
+                      <div
+                        key={item.id}
+                        className="bg-[#F6F6F8] dark:bg-[#191C24] border border-[#E4E6EC] dark:border-[#242834] rounded-xl overflow-hidden flex flex-col"
+                      >
+                        <div className="relative aspect-[9/16] bg-[#0F1117] flex items-center justify-center overflow-hidden">
+                          {thumbUrl && !failedHighlightItems[item.id] ? (
+                            <img
+                              src={thumbUrl}
+                              alt={activeHighlight.title}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setFailedHighlightItems((prev) => ({ ...prev, [item.id]: true }))
+                              }
+                              className="w-full h-full object-cover"
+                            />
+                          ) : item.kind === 'video' ? (
+                            <Film className="w-6 h-6 text-[#6B7280]" />
+                          ) : (
+                            <ImageIcon className="w-6 h-6 text-[#6B7280]" />
+                          )}
+                          <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-black/70 text-white text-[10px] font-medium inline-flex items-center gap-1">
+                            {item.kind === 'video' ? (
+                              <>
+                                <Film className="w-2.5 h-2.5" />
+                                {t.profile.videoLabel}
+                              </>
+                            ) : (
+                              <>
+                                <ImageIcon className="w-2.5 h-2.5" />
+                                {t.profile.photoLabel}
+                              </>
+                            )}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={itemState === 'downloading'}
+                          onClick={() => void handleDownloadHighlightItem(item)}
+                          className="min-h-[38px] px-3 py-2 text-xs font-semibold text-[#111216] dark:text-white hover:bg-[#ECEEF3] dark:hover:bg-[#232733] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {itemState === 'downloading' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : itemState === 'done' ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+                              {t.profile.highlightSaved}
+                            </>
+                          ) : (
+                            <>
+                              <Download className="w-3.5 h-3.5" />
+                              {t.profile.highlightDownload}
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Recent Public Posts Grid */}
       <div className="space-y-4">

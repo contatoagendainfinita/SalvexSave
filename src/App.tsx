@@ -16,6 +16,7 @@ import {
   Loader2,
   LogOut,
   Menu,
+  Plug,
   UserCircle2,
   Video,
   X,
@@ -36,6 +37,7 @@ import { BatchDownloader } from './components/BatchDownloader.tsx';
 import { BrandMark } from './components/BrandMark.tsx';
 import { FlagIcon } from './components/FlagIcon.tsx';
 import { HistorySection } from './components/HistorySection.tsx';
+import { IntegrationsView } from './components/IntegrationsView.tsx';
 import { LegalModal } from './components/LegalModal.tsx';
 import type { LegalDocType } from './components/LegalModal.tsx';
 import { MediaResult } from './components/MediaResult.tsx';
@@ -55,6 +57,15 @@ import {
 
 const LANG_STORAGE_KEY = 'riosave_lang_v1';
 const THEME_STORAGE_KEY = 'riosave_theme_v1';
+const SC_KEY_STORAGE_KEY = 'salvex_sc_key_v1';
+
+function readStoredScKey(): string {
+  try {
+    return window.localStorage.getItem(SC_KEY_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
 
 const FALLBACK_CONFIG: PublicAppConfig = {
   appName: 'Salvex Save',
@@ -222,6 +233,10 @@ export default function App() {
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const isPro = Boolean(sessionToken);
 
+  // User-supplied ScrapeCreators API key stored locally in browser (sent only via header per request)
+  const [scKey, setScKey] = useState<string>(() => readStoredScKey());
+  const [scCredits, setScCredits] = useState<number | null>(null);
+
   const [downloaderTab, setDownloaderTab] = useState<DownloaderTab>('post');
   const [urlInput, setUrlInput] = useState(DEFAULT_REFERENCE_URL);
   const [isLoading, setIsLoading] = useState(false);
@@ -292,6 +307,27 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const handleSaveScKey = useCallback((nextKey: string, credits: number | null) => {
+    const cleaned = nextKey.trim();
+    setScKey(cleaned);
+    setScCredits(credits);
+    try {
+      window.localStorage.setItem(SC_KEY_STORAGE_KEY, cleaned);
+    } catch {
+      // Ignore storage write errors.
+    }
+  }, []);
+
+  const handleRemoveScKey = useCallback(() => {
+    setScKey('');
+    setScCredits(null);
+    try {
+      window.localStorage.removeItem(SC_KEY_STORAGE_KEY);
+    } catch {
+      // Ignore storage write errors.
+    }
+  }, []);
+
   const extractProfile = useCallback(
     async (rawInput: string) => {
       const cleaned = rawInput.trim();
@@ -308,7 +344,10 @@ export default function App() {
       try {
         const response = await fetch('/api/extract/profile', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(scKey.trim() ? { 'X-ScrapeCreators-Key': scKey.trim() } : {}),
+          },
           body: JSON.stringify({ url: cleaned }),
         });
         const payload = (await response.json()) as ExtractedProfile | ExtractErrorPayload;
@@ -336,7 +375,7 @@ export default function App() {
         setProfileLoading(false);
       }
     },
-    [locale]
+    [locale, scKey]
   );
 
   const extractUrl = useCallback(
@@ -370,7 +409,10 @@ export default function App() {
       try {
         const response = await fetch('/api/extract', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(scKey.trim() ? { 'X-ScrapeCreators-Key': scKey.trim() } : {}),
+          },
           body: JSON.stringify({ url: cleaned }),
           signal: controller.signal,
         });
@@ -408,7 +450,7 @@ export default function App() {
         }
       }
     },
-    [locale, extractProfile]
+    [locale, scKey, extractProfile]
   );
 
   // Boot: load centralized .env config and check ?key=... query parameter on the server
@@ -671,6 +713,7 @@ export default function App() {
     { id: 'downloader', label: t.nav.download, icon: Download, show: true },
     { id: 'batch', label: t.nav.batch, icon: Layers, show: true },
     { id: 'history', label: t.nav.history, icon: History, show: config.showHistory },
+    { id: 'integrations', label: t.nav.integrations, icon: Plug, show: true },
     { id: 'guide', label: t.nav.howItWorks, icon: HelpCircle, show: config.showHowItWorks },
   ];
 
@@ -1238,6 +1281,7 @@ export default function App() {
                       profile={profileData}
                       locale={locale}
                       t={t}
+                      scrapeCreatorsKey={scKey}
                       onSelectPost={handleSelectPostFromProfile}
                     />
                   )}
@@ -1254,6 +1298,40 @@ export default function App() {
                       {t.downloader.storiesSubtitle}
                     </p>
                   </div>
+
+                  {!scKey.trim() && (
+                    <div className="bg-white dark:bg-[#13151B] border border-[#E4E6EC] dark:border-[#242834] rounded-2xl p-5 sm:p-6 space-y-4">
+                      <div className="flex items-start gap-3.5">
+                        <Plug className="w-5 h-5 brand-accent-text shrink-0 mt-0.5" />
+                        <div className="space-y-1.5 text-sm">
+                          <p className="font-semibold text-[#111216] dark:text-white">
+                            {t.integrations.bannerTitle}
+                          </p>
+                          <p className="text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
+                            {t.integrations.bannerBody}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-2.5 sm:pl-8">
+                        <button
+                          type="button"
+                          onClick={() => navigateTo('integrations')}
+                          className="min-h-[42px] px-4 py-2 rounded-xl brand-gradient text-white text-xs font-semibold hover:brightness-95 transition-all cursor-pointer whitespace-nowrap"
+                        >
+                          {t.integrations.bannerConfigureCta}
+                        </button>
+                        <a
+                          href="https://scrapecreators.com/"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[42px] px-4 py-2 rounded-xl border border-[#D4D7DF] dark:border-[#2F3443] hover:bg-[#F6F6F8] dark:hover:bg-[#1B1E28] text-xs font-semibold text-[#111216] dark:text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                        >
+                          {t.integrations.bannerSignupCta}
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="bg-white dark:bg-[#13151B] border border-[#E4E6EC] dark:border-[#242834] rounded-2xl p-5 sm:p-6 flex items-start gap-3.5">
                     <Info className="w-5 h-5 brand-accent-text shrink-0 mt-0.5" />
@@ -1331,6 +1409,7 @@ export default function App() {
                       profile={profileData}
                       locale={locale}
                       t={t}
+                      scrapeCreatorsKey={scKey}
                       onSelectPost={handleSelectPostFromProfile}
                     />
                   )}
@@ -1343,12 +1422,23 @@ export default function App() {
             <BatchDownloader
               isPro={isPro}
               sessionToken={sessionToken}
+              scrapeCreatorsKey={scKey}
               maxUrls={config.maxBatchUrls}
               referenceUrl={config.referenceUrl}
               locale={locale}
               t={t}
               onUnlockClick={() => navigateTo('home', 'ativar-chave')}
               onDownloadComplete={handleDownloadComplete}
+            />
+          )}
+
+          {view === 'integrations' && (
+            <IntegrationsView
+              apiKey={scKey}
+              creditsRemaining={scCredits}
+              t={t}
+              onSaveKey={handleSaveScKey}
+              onRemoveKey={handleRemoveScKey}
             />
           )}
 
