@@ -1,0 +1,33 @@
+name = "salvex-save"
+main = "worker/index.ts"
+compatibility_date = "2026-01-01"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# Configure os segredos no painel da Cloudflare (Workers > Settings > Variables and Secrets):
+# - APP_ACCESS_KEYS        (chaves Pro separadas por vírgula)
+# - APP_SESSION_SECRET     (segredo aleatório com pelo menos 16 caracteres)
+# - SCRAPECREATORS_API_KEY (opcional; cada usuário também pode informar a sua no menu)
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+redact_query_string = false
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+persist = true
+
+[observability.issue_detection]
+enabled = true

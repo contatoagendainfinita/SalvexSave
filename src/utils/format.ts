@@ -144,3 +144,17 @@ export function isValidHttpUrl(url: string): boolean {
     return false;
   }
 }
+
+export async function safeReadJson<T>(response: Response): Promise<T | null> {
+  const contentType = response.headers.get('content-type') || '';
+  if (!contentType.toLowerCase().includes('application/json')) {
+    return null;
+  }
+  try {
+    const text = await response.text();
+    if (!text.trim()) return null;
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+}

@@ -52,6 +52,7 @@ import {
   formatShortReference,
   isValidHttpUrl,
   loadHistory,
+  safeReadJson,
   saveHistory,
 } from './utils/format.ts';
 
@@ -284,11 +285,14 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ key: rawKey.trim() }),
         });
+        if (res.status === 405) {
+          return { ok: false, error: TRANSLATIONS[locale].error.apiUnavailable };
+        }
+        const data = await safeReadJson<VerifyKeyResponse>(res);
         if (!res.ok) {
           return { ok: false, error: TRANSLATIONS[locale].sales.keyInvalid };
         }
-        const data = (await res.json()) as VerifyKeyResponse;
-        if (data.ok && data.token) {
+        if (data?.ok && data.token) {
           setSessionToken(data.token);
           return { ok: true };
         }
@@ -350,13 +354,24 @@ export default function App() {
           },
           body: JSON.stringify({ url: cleaned }),
         });
-        const payload = (await response.json()) as ExtractedProfile | ExtractErrorPayload;
-        if (!response.ok || 'error' in payload) {
+        if (response.status === 405) {
+          setProfileData(null);
+          setProfileError({
+            error: TRANSLATIONS[locale].error.apiUnavailable,
+            code: 'UPSTREAM_ERROR',
+          });
+          return;
+        }
+        const payload = await safeReadJson<ExtractedProfile | ExtractErrorPayload>(response);
+        if (!payload || !response.ok || 'error' in payload) {
           const errPayload: ExtractErrorPayload =
-            'error' in payload
+            payload && 'error' in payload
               ? payload
               : {
-                  error: TRANSLATIONS[locale].error.fallback,
+                  error:
+                    !payload && response.ok
+                      ? TRANSLATIONS[locale].error.apiUnavailable
+                      : TRANSLATIONS[locale].error.fallback,
                   code: 'UPSTREAM_ERROR',
                 };
           setProfileData(null);
@@ -417,14 +432,26 @@ export default function App() {
           signal: controller.signal,
         });
 
-        const payload = (await response.json()) as ExtractedPost | ExtractErrorPayload;
+        if (response.status === 405) {
+          setPost(null);
+          setError({
+            error: TRANSLATIONS[locale].error.apiUnavailable,
+            code: 'UPSTREAM_ERROR',
+          });
+          return;
+        }
 
-        if (!response.ok || 'error' in payload) {
+        const payload = await safeReadJson<ExtractedPost | ExtractErrorPayload>(response);
+
+        if (!payload || !response.ok || 'error' in payload) {
           const errPayload: ExtractErrorPayload =
-            'error' in payload
+            payload && 'error' in payload
               ? payload
               : {
-                  error: TRANSLATIONS[locale].error.fallback,
+                  error:
+                    !payload && response.ok
+                      ? TRANSLATIONS[locale].error.apiUnavailable
+                      : TRANSLATIONS[locale].error.fallback,
                   code: 'UPSTREAM_ERROR',
                 };
           setPost(null);
@@ -463,15 +490,17 @@ export default function App() {
       try {
         const response = await fetch('/api/config', { cache: 'no-store' });
         if (response.ok) {
-          const serverConfig = (await response.json()) as PublicAppConfig;
-          resolvedConfig = { ...FALLBACK_CONFIG, ...serverConfig };
-          setConfig(resolvedConfig);
+          const serverConfig = await safeReadJson<PublicAppConfig>(response);
+          if (serverConfig) {
+            resolvedConfig = { ...FALLBACK_CONFIG, ...serverConfig };
+            setConfig(resolvedConfig);
 
-          if (!readStoredLocale()) {
-            setLocale(resolvedConfig.defaultLang);
-          }
-          if (!readStoredTheme()) {
-            setTheme(resolveTheme(resolvedConfig.defaultTheme));
+            if (!readStoredLocale()) {
+              setLocale(resolvedConfig.defaultLang);
+            }
+            if (!readStoredTheme()) {
+              setTheme(resolveTheme(resolvedConfig.defaultTheme));
+            }
           }
         }
       } catch {
@@ -704,7 +733,8 @@ export default function App() {
   const safeErrorUrl =
     error?.canonicalUrl && isValidHttpUrl(error.canonicalUrl) ? error.canonicalUrl : null;
   const localizedErrorMessage = error
-    ? error.code === 'INVALID_URL' && error.error === t.hero.emptyUrlError
+    ? (error.code === 'INVALID_URL' && error.error === t.hero.emptyUrlError) ||
+      error.error === t.error.apiUnavailable
       ? error.error
       : t.error.byCode[error.code] || error.error
     : null;
@@ -1270,7 +1300,9 @@ export default function App() {
                           {t.error.title}
                         </p>
                         <p className="text-sm text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
-                          {t.error.byCode[profileError.code] || profileError.error}
+                          {profileError.error === t.error.apiUnavailable
+                            ? profileError.error
+                            : t.error.byCode[profileError.code] || profileError.error}
                         </p>
                       </div>
                     </div>
@@ -1399,7 +1431,9 @@ export default function App() {
                     >
                       <AlertCircle className="w-5 h-5 text-[#B42318] dark:text-[#F87171] shrink-0 mt-0.5" />
                       <p className="text-sm text-[#5C6472] dark:text-[#9CA3B2] leading-relaxed">
-                        {t.error.byCode[profileError.code] || profileError.error}
+                        {profileError.error === t.error.apiUnavailable
+                          ? profileError.error
+                          : t.error.byCode[profileError.code] || profileError.error}
                       </p>
                     </div>
                   )}

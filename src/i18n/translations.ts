@@ -194,6 +194,7 @@ export interface Translations {
     retry: string;
     openInstagram: string;
     networkError: string;
+    apiUnavailable: string;
     fallback: string;
     byCode: Record<ExtractErrorPayload['code'], string>;
   };
@@ -630,6 +631,8 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       retry: 'Tentar novamente',
       openInstagram: 'Abrir no Instagram',
       networkError: 'Falha de conexão com o servidor. Verifique sua rede e tente novamente.',
+      apiUnavailable:
+        'A API do servidor (/api) não está ativa neste domínio (erro 405). Publique o projeto com o servidor Node.js (npm start), não apenas os arquivos estáticos da pasta dist.',
       fallback: 'Não foi possível buscar esta publicação. Tente novamente.',
       byCode: {
         INVALID_URL:
@@ -1116,6 +1119,8 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       retry: 'Try again',
       openInstagram: 'Open on Instagram',
       networkError: 'Connection to the server failed. Check your network and try again.',
+      apiUnavailable:
+        'The backend API (/api) is not running on this domain (error 405). Deploy the app with its Node.js server (npm start), not just static files from dist.',
       fallback: 'Could not fetch this post. Please try again.',
       byCode: {
         INVALID_URL:
@@ -1600,6 +1605,8 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       retry: 'Reintentar',
       openInstagram: 'Abrir en Instagram',
       networkError: 'Error de conexión con el servidor. Revisa tu red e inténtalo de nuevo.',
+      apiUnavailable:
+        'La API del servidor (/api) no está activa en este dominio (error 405). Publica el proyecto con su servidor Node.js (npm start), no solo los archivos estáticos de dist.',
       fallback: 'No se pudo obtener esta publicación. Inténtalo de nuevo.',
       byCode: {
         INVALID_URL:

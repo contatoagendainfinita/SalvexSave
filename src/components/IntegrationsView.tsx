@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { ScrapeCreatorsVerifyResponse } from '../../shared/types.ts';
 import type { Translations } from '../i18n/translations.ts';
+import { safeReadJson } from '../utils/format.ts';
 
 interface IntegrationsViewProps {
   apiKey: string;
@@ -64,9 +65,14 @@ export function IntegrationsView({
         body: JSON.stringify({ apiKey: cleaned }),
       });
 
-      const payload = (await response.json()) as ScrapeCreatorsVerifyResponse;
-      if (!response.ok || !payload.ok) {
-        setErrorMsg(payload.error || t.error.fallback);
+      if (response.status === 405) {
+        setErrorMsg(t.error.apiUnavailable);
+        return;
+      }
+
+      const payload = await safeReadJson<ScrapeCreatorsVerifyResponse>(response);
+      if (!payload || !response.ok || !payload.ok) {
+        setErrorMsg(payload?.error || (response.ok ? t.error.apiUnavailable : t.error.fallback));
         return;
       }
 

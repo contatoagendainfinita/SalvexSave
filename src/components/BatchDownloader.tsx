@@ -16,7 +16,7 @@ import type {
   ExtractedPost,
 } from '../../shared/types.ts';
 import type { Translations } from '../i18n/translations.ts';
-import { formatBytes, formatDimensions, formatDuration } from '../utils/format.ts';
+import { formatBytes, formatDimensions, formatDuration, safeReadJson } from '../utils/format.ts';
 
 interface BatchDownloaderProps {
   isPro: boolean;
@@ -146,24 +146,29 @@ export function BatchDownloader({
           body: JSON.stringify({ urls: [singleUrl] }),
         });
 
-        const payload = (await response.json()) as {
+        if (response.status === 405) {
+          setErrorMsg(t.error.apiUnavailable);
+          return;
+        }
+
+        const payload = await safeReadJson<{
           results?: BatchExtractItemResult[];
           error?: string;
           code?: string;
-        };
+        }>(response);
 
-        if (response.status === 403 || payload.code === 'SESSION_EXPIRED') {
+        if (response.status === 403 || payload?.code === 'SESSION_EXPIRED') {
           setSessionExpired(true);
           setErrorMsg(null);
           return;
         }
 
-        if (!response.ok || !payload.results || payload.results.length === 0) {
+        if (!response.ok || !payload?.results || payload.results.length === 0) {
           collected.push({
             inputUrl: singleUrl,
             ok: false,
             error: {
-              error: payload.error || t.error.fallback,
+              error: payload?.error || (response.ok ? t.error.apiUnavailable : t.error.fallback),
               code: 'UPSTREAM_ERROR',
             },
           });

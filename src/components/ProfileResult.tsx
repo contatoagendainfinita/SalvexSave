@@ -19,7 +19,7 @@ import type {
   ProfileHighlightSummary,
 } from '../../shared/types.ts';
 import type { Translations } from '../i18n/translations.ts';
-import { formatBytes, formatCompactCount, isValidHttpUrl } from '../utils/format.ts';
+import { formatBytes, formatCompactCount, isValidHttpUrl, safeReadJson } from '../utils/format.ts';
 
 interface ProfileResultProps {
   profile: ExtractedProfile;
@@ -107,16 +107,20 @@ export function ProfileResult({
         },
         body: JSON.stringify({ id: highlight.id }),
       });
-      const payload = (await response.json()) as {
+      if (response.status === 405) {
+        setHighlightError(t.error.apiUnavailable);
+        return;
+      }
+      const payload = await safeReadJson<{
         items?: HighlightMediaItem[];
         error?: string;
         code?: string;
-      };
-      if (!response.ok || !Array.isArray(payload.items)) {
+      }>(response);
+      if (!payload || !response.ok || !Array.isArray(payload.items)) {
         const msg =
-          payload.code === 'SCRAPECREATORS_REQUIRED'
+          payload?.code === 'SCRAPECREATORS_REQUIRED'
             ? t.error.byCode.SCRAPECREATORS_REQUIRED
-            : payload.error || t.profile.highlightError;
+            : payload?.error || (response.ok ? t.error.apiUnavailable : t.profile.highlightError);
         setHighlightError(msg);
         return;
       }
