@@ -106,16 +106,20 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-// Fallback secret generated once per isolate when APP_SESSION_SECRET is not configured.
-const fallbackBytes = new Uint8Array(32);
-crypto.getRandomValues(fallbackBytes);
-const FALLBACK_ISOLATE_SECRET = Array.from(fallbackBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+// Lazily generated once per isolate inside a request handler when APP_SESSION_SECRET is not set.
+let fallbackIsolateSecret: string | null = null;
 
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 function getSessionSecret(env: WorkerEnv): string {
   const configured = env.APP_SESSION_SECRET?.trim() || '';
-  return configured.length >= 16 ? configured : FALLBACK_ISOLATE_SECRET;
+  if (configured.length >= 16) return configured;
+  if (!fallbackIsolateSecret) {
+    const fallbackBytes = new Uint8Array(32);
+    crypto.getRandomValues(fallbackBytes);
+    fallbackIsolateSecret = Array.from(fallbackBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return fallbackIsolateSecret;
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {

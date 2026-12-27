@@ -1,4 +1,4 @@
-name = "salvex-save"
+name = "salvexsave"
 main = "worker/index.ts"
 compatibility_date = "2026-01-01"
 
@@ -28,6 +28,3 @@ persist = true
 enabled = true
 head_sampling_rate = 1
 persist = true
-
-[observability.issue_detection]
-enabled = true
