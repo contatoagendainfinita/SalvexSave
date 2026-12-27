@@ -1,0 +1,176 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and UI preferences owned strictly by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 320,
+          "description": "User email address (PII, owner-only)."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "User display name."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Optional avatar HTTPS URL."
+        },
+        "locale": {
+          "type": "string",
+          "enum": ["pt-BR", "en", "es"],
+          "description": "Preferred UI locale."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "description": "Preferred UI theme."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": ["ownerId", "email", "displayName", "locale", "theme", "createdAt", "updatedAt"]
+    },
+    "UserIntegrations": {
+      "title": "UserIntegrations",
+      "description": "Private API tokens saved by the user for ScrapeCreators and Apify (strictly owner-only).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "scrapeCreatorsKey": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Optional user-supplied ScrapeCreators API key."
+        },
+        "apifyToken": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Optional user-supplied Apify API token."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": ["ownerId", "scrapeCreatorsKey", "apifyToken", "createdAt", "updatedAt"]
+    },
+    "UserHistoryEntry": {
+      "title": "UserHistoryEntry",
+      "description": "Single download history entry synced under the owning user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "shortcode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Instagram post shortcode."
+        },
+        "canonicalUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Canonical Instagram post URL."
+        },
+        "postType": {
+          "type": "string",
+          "enum": ["reel", "video", "photo", "carousel"],
+          "description": "Type of extracted post."
+        },
+        "authorUsername": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Author Instagram handle."
+        },
+        "captionPreview": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Short caption snippet."
+        },
+        "itemCount": {
+          "type": "integer",
+          "description": "Number of media items in the post."
+        },
+        "primaryKind": {
+          "type": "string",
+          "enum": ["video", "image"],
+          "description": "Primary media kind."
+        },
+        "downloadedAt": {
+          "type": "integer",
+          "description": "Client epoch ms for sorting/display."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when recorded."
+        }
+      },
+      "required": [
+        "ownerId",
+        "shortcode",
+        "canonicalUrl",
+        "postType",
+        "authorUsername",
+        "captionPreview",
+        "itemCount",
+        "primaryKind",
+        "downloadedAt",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and locale/theme preferences."
+    },
+    "/users/{userId}/integrations/{integrationId}": {
+      "schema": { "$ref": "#/entities/UserIntegrations" },
+      "description": "Owner-only private API credentials document (id: keys)."
+    },
+    "/users/{userId}/history/{entryId}": {
+      "schema": { "$ref": "#/entities/UserHistoryEntry" },
+      "description": "Owner-only synced download history entries."
+    }
+  }
+}

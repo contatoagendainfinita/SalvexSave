@@ -11,6 +11,8 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import type {
   AppLocale,
+  ApifyAudioResult,
+  ApifyAudioTrack,
   AudioReelItem,
   AuthSessionResponse,
   BatchExtractItemResult,
@@ -2084,6 +2086,360 @@ app.post('/api/extract/audio-reels', async (req: Request, res: Response) => {
       error: 'Falha de comunicação com a API ScrapeCreators.',
       code: 'UPSTREAM_ERROR',
     });
+  }
+});
+
+const APIFY_API_BASE = 'https://api.apify.com';
+const APIFY_AUDIO_ACTOR = 'memo23~instagram-audio-scraper';
+
+function resolveApifyToken(req: Request): string | null {
+  const headerVal = req.headers['x-apify-token'];
+  const fromHeader = sanitizeApiKeyCandidate(Array.isArray(headerVal) ? headerVal[0] : headerVal);
+  if (fromHeader) return fromHeader;
+  return sanitizeApiKeyCandidate(process.env.APIFY_API_TOKEN);
+}
+
+function isSafeApifyKvUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'api.apify.com' &&
+      parsed.pathname.startsWith('/v2/key-value-stores/') &&
+      !parsed.searchParams.has('token')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function pickFirstString(obj: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return '';
+}
+
+function pickFirstNumber(obj: Record<string, unknown>, keys: string[]): number | null {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string' && val.trim() && Number.isFinite(Number(val))) return Number(val);
+  }
+  return null;
+}
+
+app.post('/api/integrations/apify/verify', async (req: Request, res: Response) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit('extract', ip, EXTRACT_RATE_LIMIT)) {
+    res.status(429).json({ ok: false, error: 'Muitas tentativas. Aguarde alguns segundos.' });
+    return;
+  }
+
+  const candidate = sanitizeApiKeyCandidate(
+    typeof req.body?.token === 'string' ? req.body.token : req.body?.apiToken
+  );
+  if (!candidate) {
+    res.status(400).json({ ok: false, error: 'Informe um token Apify válido.' });
+    return;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const response = await fetch(`${APIFY_API_BASE}/v2/users/me`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${candidate}`,
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    if (response.status === 401 || response.status === 403) {
+      res.status(401).json({ ok: false, error: 'Token Apify inválido ou sem permissão.' });
+      return;
+    }
+    if (!response.ok) {
+      res.status(502).json({ ok: false, error: 'Não foi possível validar o token na Apify agora.' });
+      return;
+    }
+    const json = (await response.json().catch(() => null)) as {
+      data?: { username?: string; plan?: { id?: string } };
+    } | null;
+    res.json({
+      ok: true,
+      username: typeof json?.data?.username === 'string' ? json.data.username : null,
+      plan: typeof json?.data?.plan?.id === 'string' ? json.data.plan.id : null,
+    });
+  } catch {
+    res.status(502).json({ ok: false, error: 'Falha de comunicação com a API Apify.' });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+app.post('/api/extract/apify-audio', async (req: Request, res: Response) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit('extract', ip, EXTRACT_RATE_LIMIT)) {
+    sendExtractError(res, 429, {
+      error: 'Muitas tentativas em sequência. Aguarde alguns segundos e tente novamente.',
+      code: 'RATE_LIMITED',
+    });
+    return;
+  }
+
+  const token = resolveApifyToken(req);
+  if (!token) {
+    res.status(401).json({
+      error: 'Conecte seu token da Apify no menu de integrações para consultar áudios via memo23.',
+      code: 'SCRAPECREATORS_REQUIRED',
+    });
+    return;
+  }
+
+  const rawInput =
+    typeof req.body?.input === 'string'
+      ? req.body.input
+      : typeof req.body?.url === 'string'
+        ? req.body.url
+        : typeof req.body?.trackId === 'string'
+          ? req.body.trackId
+          : '';
+  const audioId = parseAudioIdFromInput(rawInput);
+  if (!audioId) {
+    sendExtractError(res, 400, {
+      error: 'Link de áudio inválido. Use https://www.instagram.com/reels/audio/ID/ ou apenas o ID numérico.',
+      code: 'INVALID_URL',
+    });
+    return;
+  }
+
+  const downloadAudio = Boolean(req.body?.downloadAudio);
+  const includeReelsUsingSound = Boolean(req.body?.includeReelsUsingSound);
+
+  const actorInput = {
+    compact: false,
+    downloadAudio,
+    excludeEmptyFields: false,
+    includeReelsUsingSound,
+    newItemsOnly: false,
+    saveAudio: false,
+    trackIds: [audioId],
+  };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 55_000);
+  try {
+    const response = await fetch(
+      `${APIFY_API_BASE}/v2/actors/${APIFY_AUDIO_ACTOR}/run-sync-get-dataset-items?timeout=50`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(actorInput),
+        signal: controller.signal,
+      }
+    );
+
+    if (response.status === 401 || response.status === 403) {
+      res.status(401).json({
+        error: 'Token Apify inválido ou sem permissão para executar o ator memo23.',
+        code: 'SCRAPECREATORS_REQUIRED',
+      });
+      return;
+    }
+    if (response.status === 408 || response.status === 504) {
+      sendExtractError(res, 504, {
+        error: 'O ator da Apify demorou além do limite. Tente novamente sem incluir Reels.',
+        code: 'UPSTREAM_ERROR',
+      });
+      return;
+    }
+    if (!response.ok) {
+      sendExtractError(res, 502, {
+        error: 'A Apify não conseguiu consultar este áudio no momento.',
+        code: 'UPSTREAM_ERROR',
+      });
+      return;
+    }
+
+    const rawItems = (await response.json().catch(() => null)) as unknown;
+    const rows = Array.isArray(rawItems) ? rawItems : rawItems ? [rawItems] : [];
+
+    const tracks: ApifyAudioTrack[] = [];
+    for (const rawRow of rows.slice(0, 10)) {
+      if (!rawRow || typeof rawRow !== 'object') continue;
+      const row = rawRow as Record<string, unknown>;
+      const nestedTrack =
+        row.track && typeof row.track === 'object'
+          ? (row.track as Record<string, unknown>)
+          : row.metadata && typeof row.metadata === 'object'
+            ? (row.metadata as Record<string, unknown>)
+            : row.music_asset_info && typeof row.music_asset_info === 'object'
+              ? (row.music_asset_info as Record<string, unknown>)
+              : row;
+
+      const igArtistObj =
+        nestedTrack.ig_artist && typeof nestedTrack.ig_artist === 'object'
+          ? (nestedTrack.ig_artist as Record<string, unknown>)
+          : row.igArtist && typeof row.igArtist === 'object'
+            ? (row.igArtist as Record<string, unknown>)
+            : null;
+
+      const id =
+        pickFirstString(nestedTrack, ['audio_cluster_id', 'audioClusterId', 'audio_id', 'audioId', 'id', 'trackId']) ||
+        pickFirstString(row, ['trackId', 'audioId', 'id']) ||
+        audioId;
+      const title =
+        pickFirstString(nestedTrack, ['title', 'song_name', 'songName', 'displayTitle', 'name']) ||
+        pickFirstString(row, ['title', 'song_name', 'name']);
+      const artistName =
+        pickFirstString(nestedTrack, ['display_artist', 'displayArtist', 'artist_name', 'artistName', 'artist']) ||
+        (igArtistObj ? pickFirstString(igArtistObj, ['full_name', 'username']) : '') ||
+        pickFirstString(row, ['artist', 'artistName', 'display_artist']);
+
+      const durationMs = pickFirstNumber(nestedTrack, ['duration_in_ms', 'durationInMs']) ??
+        pickFirstNumber(row, ['duration_in_ms', 'durationInMs']);
+      const durationSecRaw = pickFirstNumber(nestedTrack, ['durationSec', 'duration_sec', 'duration']) ??
+        pickFirstNumber(row, ['durationSec', 'duration']);
+      const durationSec = durationMs
+        ? Math.round(durationMs / 1000)
+        : durationSecRaw !== null
+          ? Math.round(durationSecRaw)
+          : null;
+
+      const coverCandidate =
+        pickFirstString(nestedTrack, [
+          'cover_artwork_uri',
+          'coverArtworkUri',
+          'cover_artwork_thumbnail_uri',
+          'coverUrl',
+          'thumbnailUrl',
+          'thumbnail',
+        ]) || pickFirstString(row, ['coverUrl', 'cover_artwork_uri', 'thumbnailUrl']);
+      const coverToken =
+        coverCandidate && isSafeHttpsCdnCandidate(coverCandidate)
+          ? registerMediaToken(coverCandidate, 'image', `${FILE_PREFIX}-audio-${id}-capa.jpg`, 'image/jpeg')
+          : null;
+
+      const audioCandidate =
+        pickFirstString(nestedTrack, [
+          'progressive_download_url',
+          'progressiveDownloadUrl',
+          'audio_url',
+          'audioUrl',
+          'downloadedAudioUrl',
+          'downloadUrl',
+          'fast_start_progressive_download_url',
+        ]) ||
+        pickFirstString(row, [
+          'audioUrl',
+          'downloadedAudioUrl',
+          'downloadUrl',
+          'progressive_download_url',
+        ]);
+
+      const audioFilename = `${FILE_PREFIX}-audio-${sanitizeFilePrefix(id)}.mp3`;
+      let audioToken: string | null = null;
+      let audioExternalUrl: string | null = null;
+      if (audioCandidate) {
+        if (isSafeHttpsCdnCandidate(audioCandidate)) {
+          audioToken = registerMediaToken(audioCandidate, 'video', audioFilename, 'audio/mpeg');
+        } else if (isSafeApifyKvUrl(audioCandidate)) {
+          audioExternalUrl = audioCandidate;
+        }
+      }
+
+      const rawReelList = Array.isArray(row.reels)
+        ? row.reels
+        : Array.isArray(row.reelsUsingSound)
+          ? row.reelsUsingSound
+          : Array.isArray(row.clips)
+            ? row.clips
+            : Array.isArray(row.items)
+              ? row.items
+              : [];
+
+      const rawReels: AudioReelItem[] = [];
+      for (const reelEntry of rawReelList.slice(0, 12)) {
+        if (!reelEntry || typeof reelEntry !== 'object') continue;
+        const r = reelEntry as Record<string, unknown>;
+        const shortcode = pickFirstString(r, ['shortcode', 'shortCode', 'code']);
+        if (!shortcode) continue;
+        const ownerObj = r.owner && typeof r.owner === 'object' ? (r.owner as Record<string, unknown>) : null;
+        const authorUsername =
+          pickFirstString(r, ['ownerUsername', 'username', 'authorUsername']) ||
+          (ownerObj ? pickFirstString(ownerObj, ['username']) : '') ||
+          'instagram';
+        const captionPreview = pickFirstString(r, ['caption', 'captionPreview']).replace(/\s+/g, ' ').slice(0, 110);
+        const videoUrl = pickFirstString(r, ['videoUrl', 'video_url', 'progressive_download_url']);
+        const thumbUrl = pickFirstString(r, ['displayUrl', 'thumbnailUrl', 'display_url', 'thumbnail_src']);
+        rawReels.push({
+          shortcode,
+          canonicalUrl: `https://www.instagram.com/reel/${shortcode}/`,
+          authorUsername,
+          captionPreview,
+          thumbnailToken:
+            thumbUrl && isSafeHttpsCdnCandidate(thumbUrl)
+              ? registerMediaToken(thumbUrl, 'image', `${FILE_PREFIX}-${shortcode}-capa.jpg`, 'image/jpeg')
+              : null,
+          videoToken:
+            videoUrl && isSafeHttpsCdnCandidate(videoUrl)
+              ? registerMediaToken(videoUrl, 'video', `${FILE_PREFIX}-${shortcode}.mp4`, 'video/mp4')
+              : null,
+          videoFilename: `${FILE_PREFIX}-${shortcode}.mp4`,
+          durationSec: pickFirstNumber(r, ['videoDuration', 'video_duration', 'durationSec']),
+          likesCount: pickFirstNumber(r, ['likesCount', 'like_count']),
+          viewsCount: pickFirstNumber(r, ['videoPlayCount', 'play_count', 'viewsCount', 'videoViewCount']),
+        });
+      }
+
+      const usesCount =
+        pickFirstNumber(row, ['reelsCount', 'usesCount', 'audioAssetStartTimeInMs', 'clipsCount']) ??
+        pickFirstNumber(nestedTrack, ['clips_count', 'reelsCount']);
+
+      tracks.push({
+        audioId: id,
+        title: title || `Audio ${id}`,
+        artistName,
+        durationSec,
+        isExplicit: Boolean(nestedTrack.is_explicit ?? nestedTrack.isExplicit ?? row.isExplicit),
+        usesCount: usesCount !== null && usesCount >= 0 ? usesCount : null,
+        coverToken,
+        audioToken,
+        audioExternalUrl,
+        audioFilename,
+        igUrl: `https://www.instagram.com/reels/audio/${id}/`,
+        rawReels,
+      });
+    }
+
+    const result: ApifyAudioResult = {
+      audioId,
+      canonicalUrl: `https://www.instagram.com/reels/audio/${audioId}/`,
+      tracks,
+      source: 'apify',
+      fetchedAt: Date.now(),
+    };
+    res.json(result);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      sendExtractError(res, 504, {
+        error: 'Tempo limite atingido ao consultar o ator Apify.',
+        code: 'UPSTREAM_ERROR',
+      });
+      return;
+    }
+    sendExtractError(res, 502, {
+      error: 'Falha de comunicação com a API Apify.',
+      code: 'UPSTREAM_ERROR',
+    });
+  } finally {
+    clearTimeout(timer);
   }
 });
 

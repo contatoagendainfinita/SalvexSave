@@ -1,0 +1,178 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isVerifiedOwner(userId) {
+      return isEmailVerified() && request.auth.uid == userId;
+    }
+
+    function isOptionalHttpsUrl(val) {
+      return val is string && val.size() <= 2048 && (val == '' || val.matches('^https://.*'));
+    }
+
+    function isValidUserProfile(data) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.email is string
+        && data.email.size() <= 320
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && (!('photoURL' in data) || isOptionalHttpsUrl(data.photoURL))
+        && data.locale in ['pt-BR', 'en', 'es']
+        && data.theme in ['light', 'dark']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserIntegrations(data) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.scrapeCreatorsKey is string
+        && data.scrapeCreatorsKey.size() <= 512
+        && data.apifyToken is string
+        && data.apifyToken.size() <= 512
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserHistoryEntry(data) {
+      return data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.shortcode is string
+        && data.shortcode.size() >= 1
+        && data.shortcode.size() <= 64
+        && data.shortcode.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.canonicalUrl is string
+        && data.canonicalUrl.size() >= 1
+        && data.canonicalUrl.size() <= 512
+        && data.canonicalUrl.matches('^https://.*')
+        && data.postType in ['reel', 'video', 'photo', 'carousel']
+        && data.authorUsername is string
+        && data.authorUsername.size() <= 64
+        && data.captionPreview is string
+        && data.captionPreview.size() <= 240
+        && data.itemCount is int
+        && data.itemCount >= 1
+        && data.itemCount <= 50
+        && data.primaryKind in ['video', 'image']
+        && data.downloadedAt is int
+        && data.downloadedAt > 0
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && incoming().keys().hasAll(['ownerId', 'email', 'displayName', 'locale', 'theme', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'email', 'displayName', 'photoURL', 'locale', 'theme', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming())
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (incoming().email == existing().email || incoming().email == request.auth.token.email)
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'locale', 'theme', 'email', 'updatedAt']);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      match /integrations/{integrationId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && integrationId == 'keys';
+        allow list: if false;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && integrationId == 'keys'
+          && incoming().keys().hasAll(['ownerId', 'scrapeCreatorsKey', 'apifyToken', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'scrapeCreatorsKey', 'apifyToken', 'createdAt', 'updatedAt'])
+          && isValidUserIntegrations(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && integrationId == 'keys'
+          && isValidUserIntegrations(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['scrapeCreatorsKey', 'apifyToken', 'updatedAt']);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && integrationId == 'keys';
+      }
+
+      match /history/{entryId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(entryId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(entryId)
+          && incoming().keys().hasAll([
+            'ownerId', 'shortcode', 'canonicalUrl', 'postType',
+            'authorUsername', 'captionPreview', 'itemCount',
+            'primaryKind', 'downloadedAt', 'createdAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId', 'shortcode', 'canonicalUrl', 'postType',
+            'authorUsername', 'captionPreview', 'itemCount',
+            'primaryKind', 'downloadedAt', 'createdAt'
+          ])
+          && isValidUserHistoryEntry(incoming())
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(entryId)
+          && isValidUserHistoryEntry(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().shortcode == existing().shortcode
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'canonicalUrl', 'postType', 'authorUsername',
+            'captionPreview', 'itemCount', 'primaryKind', 'downloadedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(entryId);
+      }
+    }
+  }
+}

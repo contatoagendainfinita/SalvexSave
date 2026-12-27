@@ -1,7 +1,7 @@
 export type MediaKind = 'video' | 'image';
 export type AppLocale = 'pt-BR' | 'en' | 'es';
 export type ThemePreference = 'light' | 'dark' | 'system';
-export type AppView = 'home' | 'downloader' | 'batch' | 'history' | 'integrations' | 'guide';
+export type AppView = 'home' | 'downloader' | 'batch' | 'history' | 'integrations' | 'account' | 'guide';
 export type DownloaderTab = 'post' | 'audio' | 'profile' | 'stories';
 
 export interface PublicAppConfig {
@@ -165,6 +165,36 @@ export interface ExtractedAudioReels {
   title: string;
   artistName: string;
   reels: AudioReelItem[];
+  fetchedAt: number;
+}
+
+export interface ApifyVerifyResponse {
+  ok: boolean;
+  username?: string | null;
+  plan?: string | null;
+  error?: string;
+}
+
+export interface ApifyAudioTrack {
+  audioId: string;
+  title: string;
+  artistName: string;
+  durationSec: number | null;
+  isExplicit: boolean;
+  usesCount: number | null;
+  coverToken: string | null;
+  audioToken: string | null;
+  audioExternalUrl: string | null;
+  audioFilename: string;
+  igUrl: string;
+  rawReels: AudioReelItem[];
+}
+
+export interface ApifyAudioResult {
+  audioId: string;
+  canonicalUrl: string;
+  tracks: ApifyAudioTrack[];
+  source: 'apify';
   fetchedAt: number;
 }
 

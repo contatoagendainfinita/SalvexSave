@@ -18,6 +18,7 @@ import {
   Menu,
   Music2,
   Plug,
+  UserCheck,
   UserCircle2,
   Video,
   X,
@@ -34,10 +35,12 @@ import type {
   ThemePreference,
   VerifyKeyResponse,
 } from '../shared/types.ts';
+import { AccountView } from './components/AccountView.tsx';
 import { AudioPreviewModal } from './components/AudioPreviewModal.tsx';
 import { AudioView } from './components/AudioView.tsx';
 import { BatchDownloader } from './components/BatchDownloader.tsx';
 import { BrandMark } from './components/BrandMark.tsx';
+import { useFirebase } from './components/FirebaseContext.tsx';
 import { FlagIcon } from './components/FlagIcon.tsx';
 import { HistorySection } from './components/HistorySection.tsx';
 import { IntegrationsView } from './components/IntegrationsView.tsx';
@@ -66,10 +69,19 @@ import {
 const LANG_STORAGE_KEY = 'riosave_lang_v1';
 const THEME_STORAGE_KEY = 'riosave_theme_v1';
 const SC_KEY_STORAGE_KEY = 'salvex_sc_key_v1';
+const APIFY_TOKEN_STORAGE_KEY = 'salvex_apify_token_v1';
 
 function readStoredScKey(): string {
   try {
     return window.localStorage.getItem(SC_KEY_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function readStoredApifyToken(): string {
+  try {
+    return window.localStorage.getItem(APIFY_TOKEN_STORAGE_KEY) || '';
   } catch {
     return '';
   }
@@ -245,9 +257,28 @@ export default function App() {
   const [sessionToken, setSessionToken] = useState<string | null>(null);
   const isPro = Boolean(sessionToken);
 
-  // User-supplied ScrapeCreators API key stored locally in browser (sent only via header per request)
+  const {
+    user: fbUser,
+    authReady: fbAuthReady,
+    emailVerified: fbEmailVerified,
+    pendingEmailLinkPrompt,
+    ensureUserProfile,
+    saveUserPreferences,
+    loadCloudIntegrations,
+    saveCloudIntegrations,
+    loadCloudHistory,
+    saveCloudHistoryEntry,
+    deleteCloudHistoryEntry,
+    clearCloudHistory,
+  } = useFirebase();
+
+  // User-supplied ScrapeCreators and Apify credentials (synced to Firestore when signed in & verified)
   const [scKey, setScKey] = useState<string>(() => readStoredScKey());
   const [scCredits, setScCredits] = useState<number | null>(null);
+  const [apifyToken, setApifyToken] = useState<string>(() => readStoredApifyToken());
+  const [apifyUsername, setApifyUsername] = useState<string | null>(null);
+  const cloudSyncActive = Boolean(fbUser && fbEmailVerified);
+  const syncedUidRef = useRef<string | null>(null);
 
   const [downloaderTab, setDownloaderTab] = useState<DownloaderTab>('post');
   const [urlInput, setUrlInput] = useState(DEFAULT_REFERENCE_URL);
@@ -450,6 +481,91 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  useEffect(() => {
+    if (pendingEmailLinkPrompt && !fbUser) {
+      setView('account');
+    }
+  }, [pendingEmailLinkPrompt, fbUser]);
+
+  // Sync user profile, API tokens, and download history with Firestore when a verified user signs in
+  useEffect(() => {
+    if (!fbAuthReady || !fbUser || !fbEmailVerified) {
+      if (!fbUser) syncedUidRef.current = null;
+      return;
+    }
+    if (syncedUidRef.current === fbUser.uid) return;
+    syncedUidRef.current = fbUser.uid;
+
+    void (async () => {
+      try {
+        await ensureUserProfile(locale, theme);
+
+        const cloudKeys = await loadCloudIntegrations();
+        const localSc = readStoredScKey().trim();
+        const localApify = readStoredApifyToken().trim();
+
+        const nextSc = cloudKeys?.scrapeCreatorsKey?.trim() || localSc;
+        const nextApify = cloudKeys?.apifyToken?.trim() || localApify;
+
+        if (nextSc && nextSc !== localSc) {
+          setScKey(nextSc);
+          try {
+            window.localStorage.setItem(SC_KEY_STORAGE_KEY, nextSc);
+          } catch {
+            // Ignore.
+          }
+        }
+        if (nextApify && nextApify !== localApify) {
+          setApifyToken(nextApify);
+          try {
+            window.localStorage.setItem(APIFY_TOKEN_STORAGE_KEY, nextApify);
+          } catch {
+            // Ignore.
+          }
+        }
+        if (
+          !cloudKeys ||
+          cloudKeys.scrapeCreatorsKey !== nextSc ||
+          cloudKeys.apifyToken !== nextApify
+        ) {
+          if (nextSc || nextApify) {
+            await saveCloudIntegrations({ scrapeCreatorsKey: nextSc, apifyToken: nextApify });
+          }
+        }
+
+        const cloudHistory = await loadCloudHistory();
+        if (cloudHistory.length > 0) {
+          setHistory((prev) => {
+            const byCode = new Map<string, DownloadHistoryEntry>();
+            for (const item of [...cloudHistory, ...prev]) {
+              const existing = byCode.get(item.shortcode);
+              if (!existing || item.downloadedAt > existing.downloadedAt) {
+                byCode.set(item.shortcode, item);
+              }
+            }
+            const merged = Array.from(byCode.values())
+              .sort((a, b) => b.downloadedAt - a.downloadedAt)
+              .slice(0, 40);
+            saveHistory(merged);
+            return merged;
+          });
+        }
+      } catch {
+        // Non-fatal: structured Firestore error already logged by handleFirestoreError.
+      }
+    })();
+  }, [
+    fbAuthReady,
+    fbUser,
+    fbEmailVerified,
+    ensureUserProfile,
+    loadCloudIntegrations,
+    saveCloudIntegrations,
+    loadCloudHistory,
+    locale,
+    theme,
+  ]);
+
   const handleSaveScKey = useCallback(
     (nextKey: string, credits: number | null) => {
       const cleaned = nextKey.trim();
@@ -460,9 +576,12 @@ export default function App() {
       } catch {
         // Ignore storage write errors.
       }
+      if (cloudSyncActive) {
+        void saveCloudIntegrations({ scrapeCreatorsKey: cleaned, apifyToken }).catch(() => {});
+      }
       pushToast(TRANSLATIONS[locale].toast.keySaved, 'success');
     },
-    [locale, pushToast]
+    [apifyToken, cloudSyncActive, locale, pushToast, saveCloudIntegrations]
   );
 
   const handleRemoveScKey = useCallback(() => {
@@ -473,8 +592,59 @@ export default function App() {
     } catch {
       // Ignore storage write errors.
     }
+    if (cloudSyncActive) {
+      void saveCloudIntegrations({ scrapeCreatorsKey: '', apifyToken }).catch(() => {});
+    }
     pushToast(TRANSLATIONS[locale].toast.keyRemoved, 'info');
-  }, [locale, pushToast]);
+  }, [apifyToken, cloudSyncActive, locale, pushToast, saveCloudIntegrations]);
+
+  const handleSaveApifyToken = useCallback(
+    (nextToken: string, username: string | null) => {
+      const cleaned = nextToken.trim();
+      setApifyToken(cleaned);
+      setApifyUsername(username);
+      try {
+        window.localStorage.setItem(APIFY_TOKEN_STORAGE_KEY, cleaned);
+      } catch {
+        // Ignore storage write errors.
+      }
+      if (cloudSyncActive) {
+        void saveCloudIntegrations({ scrapeCreatorsKey: scKey, apifyToken: cleaned }).catch(
+          () => {}
+        );
+      }
+      pushToast(
+        locale === 'en'
+          ? 'Apify token saved!'
+          : locale === 'es'
+            ? '¡Token de Apify guardado!'
+            : 'Token da Apify salvo!',
+        'success'
+      );
+    },
+    [cloudSyncActive, locale, pushToast, saveCloudIntegrations, scKey]
+  );
+
+  const handleRemoveApifyToken = useCallback(() => {
+    setApifyToken('');
+    setApifyUsername(null);
+    try {
+      window.localStorage.removeItem(APIFY_TOKEN_STORAGE_KEY);
+    } catch {
+      // Ignore storage write errors.
+    }
+    if (cloudSyncActive) {
+      void saveCloudIntegrations({ scrapeCreatorsKey: scKey, apifyToken: '' }).catch(() => {});
+    }
+    pushToast(
+      locale === 'en'
+        ? 'Apify token removed.'
+        : locale === 'es'
+          ? 'Token de Apify eliminado.'
+          : 'Token da Apify removido.',
+      'info'
+    );
+  }, [cloudSyncActive, locale, pushToast, saveCloudIntegrations, scKey]);
 
   const extractProfile = useCallback(
     async (rawInput: string) => {
@@ -706,14 +876,20 @@ export default function App() {
     }
   }, [view, post, isLoading, config.autoLoadReference, config.referenceUrl, extractUrl]);
 
-  const handleSelectLocale = useCallback((nextLocale: AppLocale) => {
-    setLocale(nextLocale);
-    try {
-      window.localStorage.setItem(LANG_STORAGE_KEY, nextLocale);
-    } catch {
-      // Ignore storage write errors.
-    }
-  }, []);
+  const handleSelectLocale = useCallback(
+    (nextLocale: AppLocale) => {
+      setLocale(nextLocale);
+      try {
+        window.localStorage.setItem(LANG_STORAGE_KEY, nextLocale);
+      } catch {
+        // Ignore storage write errors.
+      }
+      if (cloudSyncActive) {
+        void saveUserPreferences(nextLocale, theme).catch(() => {});
+      }
+    },
+    [cloudSyncActive, saveUserPreferences, theme]
+  );
 
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => {
@@ -723,9 +899,12 @@ export default function App() {
       } catch {
         // Ignore storage write errors.
       }
+      if (cloudSyncActive) {
+        void saveUserPreferences(locale, next).catch(() => {});
+      }
       return next;
     });
-  }, []);
+  }, [cloudSyncActive, locale, saveUserPreferences]);
 
   const navigateTo = useCallback((target: AppView, anchorId?: string) => {
     setView(target);
@@ -810,33 +989,46 @@ export default function App() {
     }
   }, [extractUrl, t.hero, view]);
 
-  const handleDownloadComplete = useCallback((downloadedPost: ExtractedPost) => {
-    setHistory((prev) => {
-      const entry = buildHistoryEntry(downloadedPost);
-      const deduped = prev.filter((item) => item.shortcode !== downloadedPost.shortcode);
-      const next = [entry, ...deduped].slice(0, 40);
-      saveHistory(next);
-      return next;
-    });
-  }, []);
+  const handleDownloadComplete = useCallback(
+    (downloadedPost: ExtractedPost) => {
+      setHistory((prev) => {
+        const entry = buildHistoryEntry(downloadedPost);
+        const deduped = prev.filter((item) => item.shortcode !== downloadedPost.shortcode);
+        const next = [entry, ...deduped].slice(0, 40);
+        saveHistory(next);
+        return next;
+      });
+      if (cloudSyncActive) {
+        void saveCloudHistoryEntry(downloadedPost).catch(() => {});
+      }
+    },
+    [cloudSyncActive, saveCloudHistoryEntry]
+  );
 
   const handleRemoveHistoryEntry = useCallback(
     (id: string) => {
       setHistory((prev) => {
+        const removed = prev.find((item) => item.id === id);
+        if (cloudSyncActive && removed?.shortcode) {
+          void deleteCloudHistoryEntry(removed.shortcode).catch(() => {});
+        }
         const next = prev.filter((item) => item.id !== id);
         saveHistory(next);
         return next;
       });
       pushToast(TRANSLATIONS[locale].toast.historyItemRemoved, 'info');
     },
-    [locale, pushToast]
+    [cloudSyncActive, deleteCloudHistoryEntry, locale, pushToast]
   );
 
   const handleClearHistory = useCallback(() => {
     setHistory([]);
     saveHistory([]);
+    if (cloudSyncActive) {
+      void clearCloudHistory().catch(() => {});
+    }
     pushToast(TRANSLATIONS[locale].toast.historyCleared, 'info');
-  }, [locale, pushToast]);
+  }, [clearCloudHistory, cloudSyncActive, locale, pushToast]);
 
   const handleReloadEntry = useCallback(
     (url: string, autoDownload: boolean) => {
@@ -899,11 +1091,16 @@ export default function App() {
       : t.error.byCode[error.code] || error.error
     : null;
 
+  const accountNavLabel =
+    fbUser?.displayName?.split(' ')[0] ||
+    (locale === 'en' ? 'My account' : locale === 'es' ? 'Mi cuenta' : 'Minha conta');
+
   const dashboardNavItems: Array<{ id: AppView; label: string; icon: typeof Download; show: boolean }> = [
     { id: 'downloader', label: t.nav.download, icon: Download, show: true },
     { id: 'batch', label: t.nav.batch, icon: Layers, show: true },
     { id: 'history', label: t.nav.history, icon: History, show: config.showHistory },
     { id: 'integrations', label: t.nav.integrations, icon: Plug, show: true },
+    { id: 'account', label: accountNavLabel, icon: UserCheck, show: true },
     { id: 'guide', label: t.nav.howItWorks, icon: HelpCircle, show: config.showHowItWorks },
   ];
 
@@ -1392,6 +1589,7 @@ export default function App() {
               {downloaderTab === 'audio' && (
                 <AudioView
                   scrapeCreatorsKey={scKey}
+                  apifyToken={apifyToken}
                   filePrefix={config.filePrefix}
                   locale={locale}
                   t={t}
@@ -1653,9 +1851,24 @@ export default function App() {
             <IntegrationsView
               apiKey={scKey}
               creditsRemaining={scCredits}
+              apifyToken={apifyToken}
+              apifyUsername={apifyUsername}
+              cloudSyncActive={cloudSyncActive}
+              locale={locale}
               t={t}
               onSaveKey={handleSaveScKey}
               onRemoveKey={handleRemoveScKey}
+              onSaveApifyToken={handleSaveApifyToken}
+              onRemoveApifyToken={handleRemoveApifyToken}
+              onOpenAccount={() => navigateTo('account')}
+            />
+          )}
+
+          {view === 'account' && (
+            <AccountView
+              locale={locale}
+              onOpenIntegrations={() => navigateTo('integrations')}
+              onToast={pushToast}
             />
           )}
 
