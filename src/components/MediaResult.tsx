@@ -6,10 +6,12 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileText,
   Film,
   Image as ImageIcon,
   Loader2,
   Music2,
+  Share2,
 } from 'lucide-react';
 import type { AppLocale, ExtractedMediaItem, ExtractedPost } from '../../shared/types.ts';
 import type { Translations } from '../i18n/translations.ts';
@@ -21,6 +23,7 @@ import {
   formatQualityLabel,
   isValidHttpUrl,
 } from '../utils/format.ts';
+import type { ToastTone } from './ToastHost.tsx';
 
 interface MediaResultProps {
   post: ExtractedPost;
@@ -28,6 +31,8 @@ interface MediaResultProps {
   locale: AppLocale;
   t: Translations;
   onDownloadComplete: (post: ExtractedPost) => void;
+  onExtractMp3?: (token: string, filename: string, title: string, subtitle: string) => void;
+  onToast?: (message: string, tone?: ToastTone) => void;
   autoDownloadTrigger: number;
 }
 
@@ -44,11 +49,14 @@ export function MediaResult({
   locale,
   t,
   onDownloadComplete,
+  onExtractMp3,
+  onToast,
   autoDownloadTrigger,
 }: MediaResultProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [captionExpanded, setCaptionExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [captionCopied, setCaptionCopied] = useState(false);
   const [thumbFailed, setThumbFailed] = useState<Record<string, boolean>>({});
   const [avatarFailed, setAvatarFailed] = useState(false);
   const [videoFailed, setVideoFailed] = useState<Record<string, boolean>>({});
@@ -158,6 +166,7 @@ export function MediaResult({
       }
 
       onDownloadComplete(post);
+      onToast?.(t.toast.videoSaved, 'success');
       setDownloadState({
         status: 'done',
         progress: 100,
@@ -204,9 +213,44 @@ export function MediaResult({
     try {
       await navigator.clipboard.writeText(post.canonicalUrl);
       setCopied(true);
+      onToast?.(t.toast.linkCopied, 'success');
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
       setCopied(false);
+    }
+  }
+
+  async function handleCopyCaption() {
+    if (!post.caption) return;
+    try {
+      await navigator.clipboard.writeText(post.caption);
+      setCaptionCopied(true);
+      onToast?.(t.toast.captionCopied, 'success');
+      window.setTimeout(() => setCaptionCopied(false), 2000);
+    } catch {
+      setCaptionCopied(false);
+    }
+  }
+
+  async function handleShare() {
+    const shareUrl = post.canonicalUrl;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `@${post.author.username}`,
+          text: post.caption ? post.caption.slice(0, 120) : `@${post.author.username}`,
+          url: shareUrl,
+        });
+        return;
+      } catch {
+        // User canceled share sheet or fallback to clipboard.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      onToast?.(t.toast.copiedShare, 'info');
+    } catch {
+      onToast?.(t.toast.shareUnavailable, 'info');
     }
   }
 
@@ -522,6 +566,24 @@ export function MediaResult({
                 )}
               </button>
 
+              {currentItem.kind === 'video' && onExtractMp3 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onExtractMp3(
+                      currentItem.mediaToken,
+                      `${filePrefix}-${post.shortcode}-audio.mp3`,
+                      post.musicAttribution?.songName || `@${post.author.username}`,
+                      post.musicAttribution?.artistName || post.shortcode
+                    )
+                  }
+                  className="min-h-[48px] px-5 py-3 rounded-xl border border-[#D4D7DF] dark:border-[#2F3443] hover:border-[#E1306C] hover:bg-[#FDF2F6] dark:hover:bg-[#241620] text-[#111216] dark:text-[#F4F5F7] font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Music2 className="w-4 h-4 brand-accent-text" />
+                  {t.result.downloadMp3}
+                </button>
+              )}
+
               {isCarousel && (
                 <button
                   type="button"
@@ -565,11 +627,11 @@ export function MediaResult({
             )}
 
             {/* Secondary Utility Row */}
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 text-xs font-medium text-[#5C6472] dark:text-[#9CA3B2]">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1 text-xs font-medium text-[#5C6472] dark:text-[#9CA3B2]">
               <button
                 type="button"
                 onClick={() => void handleCopyLink()}
-                className="inline-flex items-center gap-1.5 hover:text-[#111216] dark:hover:text-white transition-colors cursor-pointer py-1 whitespace-nowrap"
+                className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-[#111216] dark:hover:text-white transition-colors cursor-pointer py-1 whitespace-nowrap"
               >
                 {copied ? (
                   <>
@@ -584,6 +646,35 @@ export function MediaResult({
                 )}
               </button>
 
+              {post.caption && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyCaption()}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-[#111216] dark:hover:text-white transition-colors cursor-pointer py-1 whitespace-nowrap"
+                >
+                  {captionCopied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+                      {t.result.captionCopied}
+                    </>
+                  ) : (
+                    <>
+                      <FileText className="w-3.5 h-3.5" />
+                      {t.result.copyCaption}
+                    </>
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void handleShare()}
+                className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-[#111216] dark:hover:text-white transition-colors cursor-pointer py-1 whitespace-nowrap"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                {t.result.share}
+              </button>
+
               {currentItem.kind === 'video' && currentItem.thumbnailToken && (
                 <button
                   type="button"
@@ -591,7 +682,7 @@ export function MediaResult({
                   onClick={() =>
                     void triggerFileDownload(currentItem.thumbnailToken!, coverFilename, null)
                   }
-                  className="inline-flex items-center gap-1.5 hover:text-[#111216] dark:hover:text-white transition-colors cursor-pointer py-1 whitespace-nowrap disabled:opacity-50"
+                  className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-[#111216] dark:hover:text-white transition-colors cursor-pointer py-1 whitespace-nowrap disabled:opacity-50"
                 >
                   <ImageIcon className="w-3.5 h-3.5" />
                   {t.result.downloadCover}

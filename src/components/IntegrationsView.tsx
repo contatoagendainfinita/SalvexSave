@@ -13,6 +13,7 @@ import {
 import type { ScrapeCreatorsVerifyResponse } from '../../shared/types.ts';
 import type { Translations } from '../i18n/translations.ts';
 import { safeReadJson } from '../utils/format.ts';
+import { ConfirmModal } from './ConfirmModal.tsx';
 
 interface IntegrationsViewProps {
   apiKey: string;
@@ -43,6 +44,7 @@ export function IntegrationsView({
   const [verifying, setVerifying] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
 
   const isConnected = Boolean(apiKey.trim());
 
@@ -128,7 +130,7 @@ export function IntegrationsView({
           {isConnected && (
             <button
               type="button"
-              onClick={handleRemove}
+              onClick={() => setConfirmRemoveOpen(true)}
               className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-[#D4D7DF] dark:border-[#2F3443] hover:border-[#B42318] hover:text-[#B42318] dark:hover:text-[#FCA5A5] text-xs font-semibold text-[#5C6472] dark:text-[#9CA3B2] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -264,6 +266,19 @@ export function IntegrationsView({
           </div>
         </div>
       </div>
+
+      <ConfirmModal
+        open={confirmRemoveOpen}
+        title={t.confirm.removeKeyTitle}
+        body={t.confirm.removeKeyBody}
+        confirmLabel={t.confirm.removeKeyConfirm}
+        cancelLabel={t.confirm.cancel}
+        onCancel={() => setConfirmRemoveOpen(false)}
+        onConfirm={() => {
+          setConfirmRemoveOpen(false);
+          handleRemove();
+        }}
+      />
     </section>
   );
 }

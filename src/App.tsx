@@ -16,6 +16,7 @@ import {
   Loader2,
   LogOut,
   Menu,
+  Music2,
   Plug,
   UserCircle2,
   Video,
@@ -33,6 +34,8 @@ import type {
   ThemePreference,
   VerifyKeyResponse,
 } from '../shared/types.ts';
+import { AudioPreviewModal } from './components/AudioPreviewModal.tsx';
+import { AudioView } from './components/AudioView.tsx';
 import { BatchDownloader } from './components/BatchDownloader.tsx';
 import { BrandMark } from './components/BrandMark.tsx';
 import { FlagIcon } from './components/FlagIcon.tsx';
@@ -45,7 +48,11 @@ import { ProfileResult } from './components/ProfileResult.tsx';
 import { SalesLanding } from './components/SalesLanding.tsx';
 import { SupportModal } from './components/SupportModal.tsx';
 import { ThemeToggle } from './components/ThemeToggle.tsx';
+import { ToastHost } from './components/ToastHost.tsx';
+import type { ToastItem, ToastTone } from './components/ToastHost.tsx';
 import { LOCALE_OPTIONS, TRANSLATIONS } from './i18n/translations.ts';
+import { extractMp3FromMediaToken, triggerBlobDownload } from './utils/audioExtractor.ts';
+import type { AudioExtractionResult, AudioExtractionStage } from './utils/audioExtractor.ts';
 import {
   DEFAULT_REFERENCE_URL,
   buildHistoryEntry,
@@ -134,6 +141,10 @@ function looksLikePostUrl(raw: string): boolean {
 
 function looksLikeStoryUrl(raw: string): boolean {
   return /instagram\.com\/(?:stories|s)\//i.test(raw);
+}
+
+function looksLikeAudioUrl(raw: string): boolean {
+  return /instagram\.com\/reels?\/audio\//i.test(raw);
 }
 
 function readStoredLocale(): AppLocale | null {
@@ -255,12 +266,140 @@ export default function App() {
   const [history, setHistory] = useState<DownloadHistoryEntry[]>(() => loadHistory());
   const [clipboardNotice, setClipboardNotice] = useState<string | null>(null);
 
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastIdRef = useRef(0);
+  const toastTimersRef = useRef<Map<number, number>>(new Map());
+
+  const [audioModal, setAudioModal] = useState<{
+    open: boolean;
+    title: string;
+    subtitle: string;
+    stage: AudioExtractionStage | null;
+    progress: number;
+    error: string | null;
+    result: AudioExtractionResult | null;
+  }>({
+    open: false,
+    title: '',
+    subtitle: '',
+    stage: null,
+    progress: 0,
+    error: null,
+    result: null,
+  });
+  const audioRunIdRef = useRef(0);
+
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const initRef = useRef(false);
   const didAutoLoadPostRef = useRef(false);
 
   const t = TRANSLATIONS[locale];
+
+  const dismissToast = useCallback((id: number) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const pushToast = useCallback(
+    (message: string, tone: ToastTone = 'info') => {
+      toastIdRef.current += 1;
+      const id = toastIdRef.current;
+      setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+      const timer = window.setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }, 3800);
+      toastTimersRef.current.set(id, timer);
+    },
+    []
+  );
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+
+  const handleExtractMp3 = useCallback(
+    (token: string, filename: string, title: string, subtitle: string) => {
+      audioRunIdRef.current += 1;
+      const runId = audioRunIdRef.current;
+
+      setAudioModal({
+        open: true,
+        title,
+        subtitle,
+        stage: 'downloading',
+        progress: 5,
+        error: null,
+        result: null,
+      });
+
+      void (async () => {
+        try {
+          const result = await extractMp3FromMediaToken(
+            token,
+            filename,
+            128,
+            (stage, percent) => {
+              if (audioRunIdRef.current !== runId) return;
+              setAudioModal((prev) => ({
+                ...prev,
+                stage,
+                progress: percent,
+              }));
+            }
+          );
+          if (audioRunIdRef.current !== runId) return;
+          setAudioModal((prev) => ({
+            ...prev,
+            stage: 'done',
+            progress: 100,
+            result,
+            error: null,
+          }));
+          pushToast(TRANSLATIONS[locale].toast.mp3Ready, 'success');
+        } catch (err) {
+          if (audioRunIdRef.current !== runId) return;
+          const code = err instanceof Error ? err.message : '';
+          const message =
+            code === 'AUDIO_FETCH_FAILED'
+              ? TRANSLATIONS[locale].audio.errorFetch
+              : code === 'AUDIO_DECODE_FAILED'
+                ? TRANSLATIONS[locale].audio.errorDecode
+                : code === 'AUDIO_CONTEXT_UNSUPPORTED'
+                  ? TRANSLATIONS[locale].audio.errorUnsupported
+                  : TRANSLATIONS[locale].audio.errorDecode;
+          setAudioModal((prev) => ({
+            ...prev,
+            stage: null,
+            error: message,
+            result: null,
+          }));
+          pushToast(message, 'error');
+        }
+      })();
+    },
+    [locale, pushToast]
+  );
+
+  const handleCloseAudioModal = useCallback(() => {
+    audioRunIdRef.current += 1;
+    setAudioModal((prev) => ({ ...prev, open: false }));
+  }, []);
+
+  const handleDownloadMp3Result = useCallback(() => {
+    if (!audioModal.result) return;
+    triggerBlobDownload(audioModal.result.blob, audioModal.result.filename);
+    pushToast(TRANSLATIONS[locale].toast.mp3Saved, 'success');
+  }, [audioModal.result, locale, pushToast]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -311,16 +450,20 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
-  const handleSaveScKey = useCallback((nextKey: string, credits: number | null) => {
-    const cleaned = nextKey.trim();
-    setScKey(cleaned);
-    setScCredits(credits);
-    try {
-      window.localStorage.setItem(SC_KEY_STORAGE_KEY, cleaned);
-    } catch {
-      // Ignore storage write errors.
-    }
-  }, []);
+  const handleSaveScKey = useCallback(
+    (nextKey: string, credits: number | null) => {
+      const cleaned = nextKey.trim();
+      setScKey(cleaned);
+      setScCredits(credits);
+      try {
+        window.localStorage.setItem(SC_KEY_STORAGE_KEY, cleaned);
+      } catch {
+        // Ignore storage write errors.
+      }
+      pushToast(TRANSLATIONS[locale].toast.keySaved, 'success');
+    },
+    [locale, pushToast]
+  );
 
   const handleRemoveScKey = useCallback(() => {
     setScKey('');
@@ -330,7 +473,8 @@ export default function App() {
     } catch {
       // Ignore storage write errors.
     }
-  }, []);
+    pushToast(TRANSLATIONS[locale].toast.keyRemoved, 'info');
+  }, [locale, pushToast]);
 
   const extractProfile = useCallback(
     async (rawInput: string) => {
@@ -402,6 +546,17 @@ export default function App() {
           code: 'INVALID_URL',
         });
         inputRef.current?.focus();
+        return;
+      }
+
+      // If user pastes an audio catalog link on the post tab, route to the Audio / MP3 tab
+      if (looksLikeAudioUrl(cleaned)) {
+        setDownloaderTab('audio');
+        setError({
+          error: TRANSLATIONS[locale].error.byCode.AUDIO_NOT_SUPPORTED,
+          code: 'AUDIO_NOT_SUPPORTED',
+          canonicalUrl: cleaned,
+        });
         return;
       }
 
@@ -665,18 +820,23 @@ export default function App() {
     });
   }, []);
 
-  const handleRemoveHistoryEntry = useCallback((id: string) => {
-    setHistory((prev) => {
-      const next = prev.filter((item) => item.id !== id);
-      saveHistory(next);
-      return next;
-    });
-  }, []);
+  const handleRemoveHistoryEntry = useCallback(
+    (id: string) => {
+      setHistory((prev) => {
+        const next = prev.filter((item) => item.id !== id);
+        saveHistory(next);
+        return next;
+      });
+      pushToast(TRANSLATIONS[locale].toast.historyItemRemoved, 'info');
+    },
+    [locale, pushToast]
+  );
 
   const handleClearHistory = useCallback(() => {
     setHistory([]);
     saveHistory([]);
-  }, []);
+    pushToast(TRANSLATIONS[locale].toast.historyCleared, 'info');
+  }, [locale, pushToast]);
 
   const handleReloadEntry = useCallback(
     (url: string, autoDownload: boolean) => {
@@ -1044,6 +1204,7 @@ export default function App() {
                 {(
                   [
                     { id: 'post', label: t.downloader.tabPost, icon: Video },
+                    { id: 'audio', label: t.downloader.tabAudio, icon: Music2 },
                     { id: 'profile', label: t.downloader.tabProfile, icon: UserCircle2 },
                     { id: 'stories', label: t.downloader.tabStories, icon: Info },
                   ] as Array<{ id: DownloaderTab; label: string; icon: typeof Video }>
@@ -1219,11 +1380,30 @@ export default function App() {
                         locale={locale}
                         t={t}
                         onDownloadComplete={handleDownloadComplete}
+                        onExtractMp3={handleExtractMp3}
+                        onToast={pushToast}
                         autoDownloadTrigger={autoDownloadTrigger}
                       />
                     )}
                   </div>
                 </section>
+              )}
+
+              {downloaderTab === 'audio' && (
+                <AudioView
+                  scrapeCreatorsKey={scKey}
+                  filePrefix={config.filePrefix}
+                  locale={locale}
+                  t={t}
+                  onRouteToPost={(url) => {
+                    setDownloaderTab('post');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                    void extractUrl(url, false);
+                  }}
+                  onExtractMp3={handleExtractMp3}
+                  onOpenIntegrations={() => navigateTo('integrations')}
+                  onToast={pushToast}
+                />
               )}
 
               {downloaderTab === 'profile' && (
@@ -1457,12 +1637,15 @@ export default function App() {
               isPro={isPro}
               sessionToken={sessionToken}
               scrapeCreatorsKey={scKey}
+              filePrefix={config.filePrefix}
               maxUrls={config.maxBatchUrls}
               referenceUrl={config.referenceUrl}
               locale={locale}
               t={t}
               onUnlockClick={() => navigateTo('home', 'ativar-chave')}
               onDownloadComplete={handleDownloadComplete}
+              onExtractMp3={handleExtractMp3}
+              onToast={pushToast}
             />
           )}
 
@@ -1576,6 +1759,20 @@ export default function App() {
         t={t}
         onClose={() => setLegalDoc(null)}
       />
+      <AudioPreviewModal
+        open={audioModal.open}
+        title={audioModal.title}
+        subtitle={audioModal.subtitle}
+        stage={audioModal.stage}
+        progress={audioModal.progress}
+        error={audioModal.error}
+        result={audioModal.result}
+        locale={locale}
+        t={t}
+        onDownload={handleDownloadMp3Result}
+        onClose={handleCloseAudioModal}
+      />
+      <ToastHost toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

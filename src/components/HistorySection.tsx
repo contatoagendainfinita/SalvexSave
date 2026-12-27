@@ -9,6 +9,7 @@ import {
   formatRelativeTime,
   isValidHttpUrl,
 } from '../utils/format.ts';
+import { ConfirmModal } from './ConfirmModal.tsx';
 
 interface HistorySectionProps {
   entries: DownloadHistoryEntry[];
@@ -33,6 +34,7 @@ export function HistorySection({
 }: HistorySectionProps) {
   const [filter, setFilter] = useState<HistoryFilter>('all');
   const [query, setQuery] = useState('');
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -84,7 +86,7 @@ export function HistorySection({
 
             <button
               type="button"
-              onClick={onClearAll}
+              onClick={() => setConfirmClearOpen(true)}
               className="text-xs font-medium text-[#5C6472] dark:text-[#9CA3B2] hover:text-[#B42318] dark:hover:text-[#FCA5A5] transition-colors cursor-pointer whitespace-nowrap px-2 py-1.5"
             >
               {t.history.clearAll}
@@ -229,6 +231,19 @@ export function HistorySection({
           )}
         </div>
       )}
+
+      <ConfirmModal
+        open={confirmClearOpen}
+        title={t.confirm.clearHistoryTitle}
+        body={t.confirm.clearHistoryBody}
+        confirmLabel={t.confirm.clearHistoryConfirm}
+        cancelLabel={t.confirm.cancel}
+        onCancel={() => setConfirmClearOpen(false)}
+        onConfirm={() => {
+          setConfirmClearOpen(false);
+          onClearAll();
+        }}
+      />
     </section>
   );
 }

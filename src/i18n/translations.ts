@@ -130,6 +130,7 @@ export interface Translations {
   downloader: {
     tabPost: string;
     tabProfile: string;
+    tabAudio: string;
     tabStories: string;
     profileHeadline: string;
     profileSubtitle: string;
@@ -234,6 +235,11 @@ export interface Translations {
     downloadCover: string;
     videoBadgeNote: string;
     imageBadgeNote: string;
+    downloadMp3: string;
+    extractingMp3: string;
+    copyCaption: string;
+    captionCopied: string;
+    share: string;
     postTypes: Record<ExtractedPost['postType'], string>;
   };
   history: {
@@ -261,6 +267,55 @@ export interface Translations {
     justNow: string;
     minutesAgo: (m: number) => string;
     hoursAgo: (h: number) => string;
+  };
+  audio: {
+    headline: string;
+    subtitle: string;
+    placeholder: string;
+    submit: string;
+    loading: string;
+    sampleLabel: string;
+    noteTitle: string;
+    noteBody: string;
+    emptyError: string;
+    noReels: string;
+    modalTitle: string;
+    stageDownloading: string;
+    stageDecoding: string;
+    stageEncoding: string;
+    stageDone: string;
+    localNote: string;
+    saveMp3: string;
+    close: string;
+    errorFetch: string;
+    errorDecode: string;
+    errorUnsupported: string;
+    downloadMp4: string;
+    extractMp3: string;
+    openReel: string;
+    reelsCount: (n: number) => string;
+  };
+  toast: {
+    linkCopied: string;
+    captionCopied: string;
+    mp3Ready: string;
+    mp3Saved: string;
+    videoSaved: string;
+    historyCleared: string;
+    historyItemRemoved: string;
+    keySaved: string;
+    keyRemoved: string;
+    shareUnavailable: string;
+    copiedShare: string;
+  };
+  confirm: {
+    cancel: string;
+    clearHistoryTitle: string;
+    clearHistoryBody: string;
+    clearHistoryConfirm: string;
+    removeKeyTitle: string;
+    removeKeyBody: string;
+    removeKeyConfirm: string;
   };
   integrations: {
     title: string;
@@ -562,6 +617,7 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
     downloader: {
       tabPost: 'Publicação / Reel',
       tabProfile: 'Foto de perfil',
+      tabAudio: 'Áudio / MP3',
       tabStories: 'Stories e Destaques',
       profileHeadline: 'Baixar foto de perfil HD',
       profileSubtitle:
@@ -646,6 +702,8 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
           'O Instagram exige login para acessar Stories e Destaques. Conecte sua chave da API ScrapeCreators no menu para baixar Destaques públicos, ou use a aba "Foto de perfil".',
         SCRAPECREATORS_REQUIRED:
           'Adicione sua chave da API ScrapeCreators no menu lateral para usar este recurso.',
+        AUDIO_NOT_SUPPORTED:
+          'Links de página de música (/reels/audio/...) não disponibilizam o arquivo de áudio para download direto no Instagram. Cole o link de um Reel ou publicação pública específica.',
         RATE_LIMITED: 'O Instagram limitou temporariamente as consultas. Aguarde e tente novamente.',
         UPSTREAM_ERROR:
           'Erro temporário ao buscar os dados da publicação. Tente novamente em instantes.',
@@ -688,6 +746,11 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       downloadCover: 'Baixar capa (JPG)',
       videoBadgeNote: 'MP4 · Sem marca d’água',
       imageBadgeNote: 'JPG · Resolução original',
+      downloadMp3: 'Extrair MP3',
+      extractingMp3: 'Extraindo MP3…',
+      copyCaption: 'Copiar legenda',
+      captionCopied: 'Legenda copiada',
+      share: 'Compartilhar',
       postTypes: {
         reel: 'Reel',
         video: 'Vídeo',
@@ -721,6 +784,57 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       justNow: 'Agora',
       minutesAgo: (m) => `Há ${m} min`,
       hoursAgo: (h) => `Há ${h} h`,
+    },
+    audio: {
+      headline: 'Extrair MP3 & Reels por áudio viral',
+      subtitle:
+        'Cole o link de um Reel público para ouvir e baixar o áudio em MP3 direto no navegador — ou cole uma página /reels/audio/... com sua chave ScrapeCreators para ver os Reels virais daquele som.',
+      placeholder: 'https://www.instagram.com/reel/... ou /reels/audio/444416492801171/',
+      submit: 'Buscar áudio',
+      loading: 'Buscando…',
+      sampleLabel: 'Testar com áudio viral:',
+      noteTitle: 'Sobre músicas licenciadas (/reels/audio/...)',
+      noteBody:
+        'O Instagram não libera MP3 direto de músicas comerciais na página de áudio. Conectando sua chave ScrapeCreators, listamos os Reels públicos que usam o som para você baixar em MP4 ou extrair o MP3 do vídeo.',
+      emptyError: 'Cole um link de Reel ou de página de áudio (/reels/audio/ID/).',
+      noReels: 'Nenhum Reel público foi retornado para este áudio.',
+      modalTitle: 'Áudio MP3 pronto',
+      stageDownloading: 'Baixando mídia para conversão…',
+      stageDecoding: 'Decodificando faixa de áudio…',
+      stageEncoding: 'Convertendo para MP3 (128 kbps)…',
+      stageDone: 'Conversão concluída!',
+      localNote: 'A conversão acontece direto no seu dispositivo com qualidade original.',
+      saveMp3: 'Baixar MP3',
+      close: 'Fechar',
+      errorFetch: 'Não foi possível obter o vídeo para extrair o áudio. Busque o link novamente.',
+      errorDecode: 'Este vídeo não possui faixa de áudio legível ou usa um formato incompatível neste navegador.',
+      errorUnsupported: 'Seu navegador não suporta conversão de áudio local (Web Audio API).',
+      downloadMp4: 'MP4',
+      extractMp3: 'MP3',
+      openReel: 'Abrir',
+      reelsCount: (n) => `${n} Reels encontrados`,
+    },
+    toast: {
+      linkCopied: 'Link copiado para a área de transferência.',
+      captionCopied: 'Legenda copiada com sucesso.',
+      mp3Ready: 'Áudio MP3 pronto para ouvir e baixar!',
+      mp3Saved: 'Download do MP3 iniciado.',
+      videoSaved: 'Download concluído!',
+      historyCleared: 'Histórico limpo com sucesso.',
+      historyItemRemoved: 'Item removido do histórico.',
+      keySaved: 'Chave ScrapeCreators salva e validada.',
+      keyRemoved: 'Chave ScrapeCreators removida.',
+      shareUnavailable: 'Link copiado para compartilhar.',
+      copiedShare: 'Link pronto para compartilhar!',
+    },
+    confirm: {
+      cancel: 'Cancelar',
+      clearHistoryTitle: 'Limpar todo o histórico?',
+      clearHistoryBody: 'Todos os registros salvos neste navegador serão removidos permanentemente.',
+      clearHistoryConfirm: 'Limpar histórico',
+      removeKeyTitle: 'Remover chave ScrapeCreators?',
+      removeKeyBody: 'Sua chave será apagada deste navegador e os Destaques deixarão de ser carregados.',
+      removeKeyConfirm: 'Remover chave',
     },
     integrations: {
       title: 'Credencial da API ScrapeCreators',
@@ -1050,6 +1164,7 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
     downloader: {
       tabPost: 'Post / Reel',
       tabProfile: 'Profile photo',
+      tabAudio: 'Audio / MP3',
       tabStories: 'Stories & Highlights',
       profileHeadline: 'Download HD profile picture',
       profileSubtitle:
@@ -1134,6 +1249,8 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
           'Instagram requires login to access Stories and Highlights. Connect your ScrapeCreators API key in the sidebar to download public Highlights, or use the "Profile photo" tab.',
         SCRAPECREATORS_REQUIRED:
           'Add your ScrapeCreators API key in the sidebar menu to use this feature.',
+        AUDIO_NOT_SUPPORTED:
+          'Instagram audio page links (/reels/audio/...) do not provide a public file for direct download. Paste the link to a specific public Reel or post instead.',
         RATE_LIMITED: 'Instagram temporarily limited requests. Wait a moment and try again.',
         UPSTREAM_ERROR: 'Temporary error while fetching post details. Please try again shortly.',
       },
@@ -1175,6 +1292,11 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       downloadCover: 'Download cover (JPG)',
       videoBadgeNote: 'MP4 · No watermark',
       imageBadgeNote: 'JPG · Original resolution',
+      downloadMp3: 'Extract MP3',
+      extractingMp3: 'Extracting MP3…',
+      copyCaption: 'Copy caption',
+      captionCopied: 'Caption copied',
+      share: 'Share',
       postTypes: {
         reel: 'Reel',
         video: 'Video',
@@ -1207,6 +1329,57 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       justNow: 'Just now',
       minutesAgo: (m) => `${m} min ago`,
       hoursAgo: (h) => `${h} h ago`,
+    },
+    audio: {
+      headline: 'Extract MP3 & Reels by viral audio',
+      subtitle:
+        'Paste a public Reel link to preview and save its MP3 audio right in your browser — or paste an /reels/audio/... page with your ScrapeCreators key to browse public Reels using that sound.',
+      placeholder: 'https://www.instagram.com/reel/... or /reels/audio/444416492801171/',
+      submit: 'Fetch audio',
+      loading: 'Fetching…',
+      sampleLabel: 'Try viral audio:',
+      noteTitle: 'About licensed music (/reels/audio/...)',
+      noteBody:
+        'Instagram does not expose direct MP3 files for commercial tracks on audio pages. With a ScrapeCreators key, we list public Reels using that sound so you can download MP4 or extract MP3 from the video.',
+      emptyError: 'Paste a Reel link or an audio page link (/reels/audio/ID/).',
+      noReels: 'No public Reels were returned for this audio.',
+      modalTitle: 'MP3 audio ready',
+      stageDownloading: 'Downloading media for conversion…',
+      stageDecoding: 'Decoding audio track…',
+      stageEncoding: 'Encoding to MP3 (128 kbps)…',
+      stageDone: 'Conversion complete!',
+      localNote: 'Conversion runs locally on your device.',
+      saveMp3: 'Download MP3',
+      close: 'Close',
+      errorFetch: 'Could not download the video to extract audio. Please fetch the link again.',
+      errorDecode: 'This video has no readable audio track or uses an unsupported format in this browser.',
+      errorUnsupported: 'Your browser does not support local audio conversion (Web Audio API).',
+      downloadMp4: 'MP4',
+      extractMp3: 'MP3',
+      openReel: 'Open',
+      reelsCount: (n) => `${n} Reels found`,
+    },
+    toast: {
+      linkCopied: 'Link copied to clipboard.',
+      captionCopied: 'Caption copied successfully.',
+      mp3Ready: 'MP3 audio ready to preview and download!',
+      mp3Saved: 'MP3 download started.',
+      videoSaved: 'Download complete!',
+      historyCleared: 'History cleared.',
+      historyItemRemoved: 'Item removed from history.',
+      keySaved: 'ScrapeCreators key saved and verified.',
+      keyRemoved: 'ScrapeCreators key removed.',
+      shareUnavailable: 'Link copied to share.',
+      copiedShare: 'Link ready to share!',
+    },
+    confirm: {
+      cancel: 'Cancel',
+      clearHistoryTitle: 'Clear all history?',
+      clearHistoryBody: 'All records saved in this browser will be permanently removed.',
+      clearHistoryConfirm: 'Clear history',
+      removeKeyTitle: 'Remove ScrapeCreators key?',
+      removeKeyBody: 'Your key will be deleted from this browser and Highlights will stop loading.',
+      removeKeyConfirm: 'Remove key',
     },
     integrations: {
       title: 'ScrapeCreators API Credential',
@@ -1536,6 +1709,7 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
     downloader: {
       tabPost: 'Publicación / Reel',
       tabProfile: 'Foto de perfil',
+      tabAudio: 'Audio / MP3',
       tabStories: 'Stories y Destacados',
       profileHeadline: 'Descargar foto de perfil HD',
       profileSubtitle:
@@ -1620,6 +1794,8 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
           'Instagram exige inicio de sesión para acceder a Stories y Destacados. Conecta tu clave de la API ScrapeCreators en el menú para descargar Destacados públicos, o usa "Foto de perfil".',
         SCRAPECREATORS_REQUIRED:
           'Agrega tu clave de la API ScrapeCreators en el menú lateral para usar esta función.',
+        AUDIO_NOT_SUPPORTED:
+          'Los enlaces de página de audio (/reels/audio/...) no ofrecen el archivo para descarga directa en Instagram. Pega el enlace de un Reel o publicación pública específica.',
         RATE_LIMITED: 'Instagram limitó temporalmente las consultas. Espera un momento y reintenta.',
         UPSTREAM_ERROR:
           'Error temporal al obtener los datos de la publicación. Inténtalo en unos segundos.',
@@ -1662,6 +1838,11 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       downloadCover: 'Descargar portada (JPG)',
       videoBadgeNote: 'MP4 · Sin marca de agua',
       imageBadgeNote: 'JPG · Resolución original',
+      downloadMp3: 'Extraer MP3',
+      extractingMp3: 'Extrayendo MP3…',
+      copyCaption: 'Copiar texto',
+      captionCopied: 'Texto copiado',
+      share: 'Compartir',
       postTypes: {
         reel: 'Reel',
         video: 'Video',
@@ -1694,6 +1875,57 @@ export const TRANSLATIONS: Record<AppLocale, Translations> = {
       justNow: 'Ahora',
       minutesAgo: (m) => `Hace ${m} min`,
       hoursAgo: (h) => `Hace ${h} h`,
+    },
+    audio: {
+      headline: 'Extraer MP3 y Reels por audio viral',
+      subtitle:
+        'Pega el enlace de un Reel público para escuchar y guardar su audio MP3 en el navegador — o pega una página /reels/audio/... con tu clave ScrapeCreators para ver los Reels virales de ese sonido.',
+      placeholder: 'https://www.instagram.com/reel/... o /reels/audio/444416492801171/',
+      submit: 'Buscar audio',
+      loading: 'Buscando…',
+      sampleLabel: 'Probar con audio viral:',
+      noteTitle: 'Sobre música con licencia (/reels/audio/...)',
+      noteBody:
+        'Instagram no expone archivos MP3 directos de canciones comerciales en páginas de audio. Con tu clave ScrapeCreators, listamos los Reels públicos que usan ese sonido para descargar en MP4 o extraer MP3.',
+      emptyError: 'Pega un enlace de Reel o de página de audio (/reels/audio/ID/).',
+      noReels: 'No se encontraron Reels públicos para este audio.',
+      modalTitle: 'Audio MP3 listo',
+      stageDownloading: 'Descargando video para conversión…',
+      stageDecoding: 'Decodificando pista de audio…',
+      stageEncoding: 'Convirtiendo a MP3 (128 kbps)…',
+      stageDone: '¡Conversión completada!',
+      localNote: 'La conversión se realiza localmente en tu dispositivo.',
+      saveMp3: 'Descargar MP3',
+      close: 'Cerrar',
+      errorFetch: 'No se pudo obtener el video para extraer el audio. Vuelve a buscar el enlace.',
+      errorDecode: 'Este video no tiene una pista de audio legible o su formato no es compatible.',
+      errorUnsupported: 'Tu navegador no soporta conversión de audio local (Web Audio API).',
+      downloadMp4: 'MP4',
+      extractMp3: 'MP3',
+      openReel: 'Abrir',
+      reelsCount: (n) => `${n} Reels encontrados`,
+    },
+    toast: {
+      linkCopied: 'Enlace copiado al portapapeles.',
+      captionCopied: 'Texto copiado con éxito.',
+      mp3Ready: '¡Audio MP3 listo para escuchar y descargar!',
+      mp3Saved: 'Descarga de MP3 iniciada.',
+      videoSaved: '¡Descarga completada!',
+      historyCleared: 'Historial borrado.',
+      historyItemRemoved: 'Elemento eliminado del historial.',
+      keySaved: 'Clave ScrapeCreators guardada y validada.',
+      keyRemoved: 'Clave ScrapeCreators eliminada.',
+      shareUnavailable: 'Enlace copiado para compartir.',
+      copiedShare: '¡Enlace listo para compartir!',
+    },
+    confirm: {
+      cancel: 'Cancelar',
+      clearHistoryTitle: '¿Borrar todo el historial?',
+      clearHistoryBody: 'Todos los registros guardados en este navegador se eliminarán permanentemente.',
+      clearHistoryConfirm: 'Borrar historial',
+      removeKeyTitle: '¿Eliminar clave ScrapeCreators?',
+      removeKeyBody: 'Tu clave se eliminará de este navegador y los Destacados dejarán de cargarse.',
+      removeKeyConfirm: 'Eliminar clave',
     },
     integrations: {
       title: 'Credencial de la API ScrapeCreators',

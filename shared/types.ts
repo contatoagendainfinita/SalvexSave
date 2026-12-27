@@ -2,7 +2,7 @@ export type MediaKind = 'video' | 'image';
 export type AppLocale = 'pt-BR' | 'en' | 'es';
 export type ThemePreference = 'light' | 'dark' | 'system';
 export type AppView = 'home' | 'downloader' | 'batch' | 'history' | 'integrations' | 'guide';
-export type DownloaderTab = 'post' | 'profile' | 'stories';
+export type DownloaderTab = 'post' | 'audio' | 'profile' | 'stories';
 
 export interface PublicAppConfig {
   appName: string;
@@ -146,6 +146,28 @@ export interface ScrapeCreatorsVerifyResponse {
   error?: string;
 }
 
+export interface AudioReelItem {
+  shortcode: string;
+  canonicalUrl: string;
+  authorUsername: string;
+  captionPreview: string;
+  thumbnailToken: string | null;
+  videoToken: string | null;
+  videoFilename: string;
+  durationSec: number | null;
+  likesCount: number | null;
+  viewsCount: number | null;
+}
+
+export interface ExtractedAudioReels {
+  audioId: string;
+  canonicalUrl: string;
+  title: string;
+  artistName: string;
+  reels: AudioReelItem[];
+  fetchedAt: number;
+}
+
 export interface ExtractErrorPayload {
   error: string;
   code:
@@ -155,6 +177,7 @@ export interface ExtractErrorPayload {
     | 'COPYRIGHT_RESTRICTED'
     | 'STORIES_REQUIRE_LOGIN'
     | 'SCRAPECREATORS_REQUIRED'
+    | 'AUDIO_NOT_SUPPORTED'
     | 'RATE_LIMITED'
     | 'UPSTREAM_ERROR';
   canonicalUrl?: string;

@@ -11,9 +11,11 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import type {
   AppLocale,
+  AudioReelItem,
   AuthSessionResponse,
   BatchExtractItemResult,
   ExtractErrorPayload,
+  ExtractedAudioReels,
   ExtractedMediaItem,
   ExtractedPost,
   ExtractedProfile,
@@ -1511,6 +1513,17 @@ async function extractInstagramPost(
   rawUrl: string,
   scrapeCreatorsKey?: string | null
 ): Promise<{ status: 200; post: ExtractedPost } | { status: number; error: ExtractErrorPayload }> {
+  if (/instagram\.com\/reels?\/audio\//i.test(rawUrl)) {
+    return {
+      status: 400,
+      error: {
+        error:
+          'Links de página de música (/reels/audio/...) não disponibilizam o arquivo de áudio para download direto no Instagram.',
+        code: 'AUDIO_NOT_SUPPORTED',
+      },
+    };
+  }
+
   const storyCheck = isStoryOrHighlightUrl(rawUrl);
   if (storyCheck.isStory) {
     return {
@@ -1892,6 +1905,185 @@ app.post('/api/extract/highlight', async (req: Request, res: Response) => {
     res.json({ items: result.items });
   } else {
     sendExtractError(res, result.status, result.error);
+  }
+});
+
+function parseAudioIdFromInput(rawInput: string): string | null {
+  const cleaned = cleanRawInstagramText(rawInput);
+  if (!cleaned) return null;
+  if (/^\d{5,32}$/.test(cleaned)) return cleaned;
+  const match = /instagram\.com\/reels?\/audio\/(\d{5,32})/i.exec(cleaned);
+  return match ? match[1] : null;
+}
+
+app.post('/api/extract/audio-reels', async (req: Request, res: Response) => {
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit('extract', ip, EXTRACT_RATE_LIMIT)) {
+    sendExtractError(res, 429, {
+      error: 'Muitas tentativas em sequência. Aguarde alguns segundos e tente novamente.',
+      code: 'RATE_LIMITED',
+    });
+    return;
+  }
+
+  const scKey = resolveScrapeCreatorsKey(req);
+  if (!scKey) {
+    sendExtractError(res, 401, {
+      error: 'Conecte sua chave da API ScrapeCreators no menu para listar Reels de um áudio viral.',
+      code: 'SCRAPECREATORS_REQUIRED',
+    });
+    return;
+  }
+
+  const rawInput = typeof req.body?.input === 'string' ? req.body.input : typeof req.body?.url === 'string' ? req.body.url : '';
+  const audioId = parseAudioIdFromInput(rawInput);
+  if (!audioId) {
+    sendExtractError(res, 400, {
+      error: 'Link de áudio inválido. Use https://www.instagram.com/reels/audio/ID/ ou apenas o ID numérico.',
+      code: 'INVALID_URL',
+    });
+    return;
+  }
+
+  try {
+    const apiRes = await fetchScrapeCreatorsJson<Record<string, unknown>>(
+      `/v1/instagram/audio/reels?audio_id=${encodeURIComponent(audioId)}`,
+      scKey
+    );
+
+    if (apiRes.status === 401 || apiRes.status === 403) {
+      sendExtractError(res, 401, {
+        error: 'Chave da API ScrapeCreators inválida ou sem créditos.',
+        code: 'SCRAPECREATORS_REQUIRED',
+      });
+      return;
+    }
+
+    if (apiRes.status !== 200 || !apiRes.data) {
+      sendExtractError(res, 502, {
+        error: 'Não foi possível carregar os Reels deste áudio agora.',
+        code: 'UPSTREAM_ERROR',
+      });
+      return;
+    }
+
+    const root = apiRes.data as {
+      data?: {
+        items?: unknown[];
+        reels?: unknown[];
+        metadata?: { music_info?: { music_asset_info?: { title?: string; display_artist?: string } } };
+      };
+      items?: unknown[];
+      reels?: unknown[];
+      metadata?: { music_info?: { music_asset_info?: { title?: string; display_artist?: string } } };
+    };
+
+    const rawList = Array.isArray(root.data?.items)
+      ? root.data!.items
+      : Array.isArray(root.data?.reels)
+        ? root.data!.reels
+        : Array.isArray(root.items)
+          ? root.items
+          : Array.isArray(root.reels)
+            ? root.reels
+            : [];
+
+    const musicInfo =
+      root.data?.metadata?.music_info?.music_asset_info ||
+      root.metadata?.music_info?.music_asset_info;
+
+    const reels: AudioReelItem[] = [];
+    for (const entry of rawList.slice(0, 12)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const e = entry as Record<string, unknown>;
+      const m = (e.media && typeof e.media === 'object' ? e.media : e) as Record<string, unknown>;
+
+      const shortcode = String(m.code || m.shortcode || '').trim();
+      if (!shortcode || !/^[A-Za-z0-9_-]{5,32}$/.test(shortcode)) continue;
+
+      const userObj = (m.user || m.owner || {}) as { username?: string };
+      const authorUsername = String(userObj.username || 'instagram').trim();
+      const capObj = m.caption as { text?: string } | string | undefined;
+      const captionPreview = (
+        typeof capObj === 'string' ? capObj : capObj?.text || ''
+      )
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 110);
+
+      const videoVersions = Array.isArray(m.video_versions)
+        ? (m.video_versions as Array<{ url?: string; width?: number; height?: number }>)
+        : [];
+      const bestVideoVersion = videoVersions
+        .filter((v) => v?.url && isSafeHttpsCdnCandidate(v.url))
+        .sort((a, b) => (b.width || 0) * (b.height || 0) - (a.width || 0) * (a.height || 0))[0];
+
+      const videoCandidate =
+        (typeof m.progressive_download_url === 'string' &&
+          isSafeHttpsCdnCandidate(m.progressive_download_url) &&
+          m.progressive_download_url) ||
+        (typeof m.video_url === 'string' &&
+          isSafeHttpsCdnCandidate(m.video_url) &&
+          m.video_url) ||
+        bestVideoVersion?.url ||
+        null;
+
+      const imgCandidates = (m.image_versions2 as { candidates?: Array<{ url?: string; width?: number; height?: number }> } | undefined)?.candidates || [];
+      const bestImg = imgCandidates
+        .filter((c) => c?.url && isSafeHttpsCdnCandidate(c.url))
+        .sort((a, b) => (b.width || 0) * (b.height || 0) - (a.width || 0) * (a.height || 0))[0];
+      const thumbCandidate =
+        (typeof m.display_url === 'string' && isSafeHttpsCdnCandidate(m.display_url) && m.display_url) ||
+        (typeof m.thumbnail_src === 'string' && isSafeHttpsCdnCandidate(m.thumbnail_src) && m.thumbnail_src) ||
+        bestImg?.url ||
+        null;
+
+      const videoFilename = `${FILE_PREFIX}-${shortcode}.mp4`;
+      const videoToken = videoCandidate
+        ? registerMediaToken(videoCandidate, 'video', videoFilename, 'video/mp4')
+        : null;
+      const thumbnailToken = thumbCandidate
+        ? registerMediaToken(thumbCandidate, 'image', `${FILE_PREFIX}-${shortcode}-capa.jpg`, 'image/jpeg')
+        : null;
+
+      reels.push({
+        shortcode,
+        canonicalUrl: `https://www.instagram.com/reel/${shortcode}/`,
+        authorUsername,
+        captionPreview,
+        thumbnailToken,
+        videoToken,
+        videoFilename,
+        durationSec: typeof m.video_duration === 'number' ? m.video_duration : null,
+        likesCount:
+          typeof m.like_count === 'number'
+            ? m.like_count
+            : typeof m.edge_liked_by === 'object' && m.edge_liked_by !== null
+              ? Number((m.edge_liked_by as { count?: number }).count ?? null) || null
+              : null,
+        viewsCount:
+          typeof m.play_count === 'number'
+            ? m.play_count
+            : typeof m.video_view_count === 'number'
+              ? m.video_view_count
+              : null,
+      });
+    }
+
+    const payload: ExtractedAudioReels = {
+      audioId,
+      canonicalUrl: `https://www.instagram.com/reels/audio/${audioId}/`,
+      title: (musicInfo?.title || '').trim(),
+      artistName: (musicInfo?.display_artist || '').trim(),
+      reels,
+      fetchedAt: Date.now(),
+    };
+    res.json(payload);
+  } catch {
+    sendExtractError(res, 502, {
+      error: 'Falha de comunicação com a API ScrapeCreators.',
+      code: 'UPSTREAM_ERROR',
+    });
   }
 });
 

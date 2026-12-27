@@ -8,6 +8,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  Music2,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -17,17 +18,21 @@ import type {
 } from '../../shared/types.ts';
 import type { Translations } from '../i18n/translations.ts';
 import { formatBytes, formatDimensions, formatDuration, safeReadJson } from '../utils/format.ts';
+import type { ToastTone } from './ToastHost.tsx';
 
 interface BatchDownloaderProps {
   isPro: boolean;
   sessionToken: string | null;
   scrapeCreatorsKey?: string;
+  filePrefix?: string;
   maxUrls: number;
   referenceUrl: string;
   locale: AppLocale;
   t: Translations;
   onUnlockClick: () => void;
   onDownloadComplete: (post: ExtractedPost) => void;
+  onExtractMp3?: (token: string, filename: string, title: string, subtitle: string) => void;
+  onToast?: (message: string, tone?: ToastTone) => void;
 }
 
 type RowDownloadState = 'idle' | 'downloading' | 'done' | 'error';
@@ -36,12 +41,15 @@ export function BatchDownloader({
   isPro,
   sessionToken,
   scrapeCreatorsKey,
+  filePrefix,
   maxUrls,
   referenceUrl,
   locale,
   t,
   onUnlockClick,
   onDownloadComplete,
+  onExtractMp3,
+  onToast,
 }: BatchDownloaderProps) {
   const [rawText, setRawText] = useState('');
   const [fetching, setFetching] = useState(false);
@@ -215,6 +223,7 @@ export function BatchDownloader({
       }
       onDownloadComplete(post);
       setRowStatus((prev) => ({ ...prev, [inputUrl]: 'done' }));
+      onToast?.(t.toast.videoSaved, 'success');
     } catch {
       setRowStatus((prev) => ({ ...prev, [inputUrl]: 'error' }));
     }
@@ -474,29 +483,52 @@ export function BatchDownloader({
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={status === 'downloading'}
-                    onClick={() => void downloadPostPrimary(entry.inputUrl, entry.post!)}
-                    className="min-h-[40px] px-4 py-2 rounded-lg border border-[#D4D7DF] dark:border-[#2F3443] hover:border-[#E1306C] text-xs font-semibold text-[#111216] dark:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-60"
-                  >
-                    {status === 'downloading' ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        {t.batch.statusDownloading}
-                      </>
-                    ) : status === 'done' ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-[#16A34A]" />
-                        {t.batch.statusDone}
-                      </>
-                    ) : (
-                      <>
-                        <Download className="w-3.5 h-3.5" />
-                        {t.batch.downloadOne}
-                      </>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {primary.kind === 'video' && onExtractMp3 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const baseName = filePrefix
+                            ? `${filePrefix}-${entry.post!.author.username}-${entry.post!.shortcode}.mp3`
+                            : primary.filename.replace(/\.[^.]+$/, '') + '.mp3';
+                          onExtractMp3(
+                            primary.mediaToken,
+                            baseName,
+                            `@${entry.post!.author.username} · ${entry.post!.shortcode}`,
+                            t.result.postTypes[entry.post!.postType]
+                          );
+                        }}
+                        className="min-h-[40px] px-3 py-2 rounded-lg border border-[#D4D7DF] dark:border-[#2F3443] hover:border-[#E1306C] hover:text-[#E1306C] dark:hover:text-[#FF6B9C] text-xs font-semibold text-[#111216] dark:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Music2 className="w-3.5 h-3.5" />
+                        MP3
+                      </button>
                     )}
-                  </button>
+
+                    <button
+                      type="button"
+                      disabled={status === 'downloading'}
+                      onClick={() => void downloadPostPrimary(entry.inputUrl, entry.post!)}
+                      className="min-h-[40px] px-4 py-2 rounded-lg border border-[#D4D7DF] dark:border-[#2F3443] hover:border-[#E1306C] text-xs font-semibold text-[#111216] dark:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 disabled:opacity-60 whitespace-nowrap"
+                    >
+                      {status === 'downloading' ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          {t.batch.statusDownloading}
+                        </>
+                      ) : status === 'done' ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+                          {t.batch.statusDone}
+                        </>
+                      ) : (
+                        <>
+                          <Download className="w-3.5 h-3.5" />
+                          {t.batch.downloadOne}
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
               );
             })}
