@@ -249,6 +249,13 @@ export default function App() {
   });
 
   const [view, setView] = useState<AppView>('home');
+  const [verifyingUrlKey, setVerifyingUrlKey] = useState<boolean>(() => {
+    try {
+      return new URLSearchParams(window.location.search).has('key');
+    } catch {
+      return false;
+    }
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
@@ -811,51 +818,71 @@ export default function App() {
     initRef.current = true;
 
     void (async () => {
-      let resolvedConfig = FALLBACK_CONFIG;
-      try {
-        const response = await fetch('/api/config', { cache: 'no-store' });
-        if (response.ok) {
-          const serverConfig = await safeReadJson<PublicAppConfig>(response);
-          if (serverConfig) {
-            resolvedConfig = { ...FALLBACK_CONFIG, ...serverConfig };
-            setConfig(resolvedConfig);
-
-            if (!readStoredLocale()) {
-              setLocale(resolvedConfig.defaultLang);
-            }
-            if (!readStoredTheme()) {
-              setTheme(resolveTheme(resolvedConfig.defaultTheme));
-            }
-          }
-        }
-      } catch {
-        // Keep fallback config.
-      }
-
-      setUrlInput(resolvedConfig.referenceUrl);
-      if (resolvedConfig.referenceProfile) {
-        setProfileInput(resolvedConfig.referenceProfile);
-      }
-
       const params = new URLSearchParams(window.location.search);
       const rawUrlKey = params.get('key');
-      if (rawUrlKey) {
-        const cleanedKey = rawUrlKey.replace(/[´`'"]/g, '').trim();
+      const cleanedKey = rawUrlKey ? rawUrlKey.replace(/[´`'"]/g, '').trim() : '';
+
+      if (rawUrlKey !== null) {
         params.delete('key');
         const newSearch = params.toString();
         const nextUrl = `${window.location.pathname}${newSearch ? `?${newSearch}` : ''}${window.location.hash}`;
         window.history.replaceState({}, '', nextUrl);
+      }
 
-        if (cleanedKey) {
-          const verified = await verifyKey(cleanedKey);
-          if (verified.ok) {
-            setView('downloader');
-            if (resolvedConfig.autoLoadReference && resolvedConfig.referenceUrl) {
-              didAutoLoadPostRef.current = true;
-              void extractUrl(resolvedConfig.referenceUrl, false);
+      const configPromise = (async () => {
+        let resolvedConfig = FALLBACK_CONFIG;
+        try {
+          const response = await fetch('/api/config', { cache: 'no-store' });
+          if (response.ok) {
+            const serverConfig = await safeReadJson<PublicAppConfig>(response);
+            if (serverConfig) {
+              resolvedConfig = { ...FALLBACK_CONFIG, ...serverConfig };
+              setConfig(resolvedConfig);
+
+              if (!readStoredLocale()) {
+                setLocale(resolvedConfig.defaultLang);
+              }
+              if (!readStoredTheme()) {
+                setTheme(resolveTheme(resolvedConfig.defaultTheme));
+              }
             }
           }
+        } catch {
+          // Keep fallback config.
         }
+        setUrlInput(resolvedConfig.referenceUrl);
+        if (resolvedConfig.referenceProfile) {
+          setProfileInput(resolvedConfig.referenceProfile);
+        }
+        return resolvedConfig;
+      })();
+
+      const verifyPromise = cleanedKey ? verifyKey(cleanedKey) : null;
+
+      if (verifyPromise) {
+        const [verified, resolvedConfig] = await Promise.all([verifyPromise, configPromise]);
+        if (verified.ok) {
+          setView('downloader');
+          setVerifyingUrlKey(false);
+          pushToast(
+            locale === 'en'
+              ? 'Pro access unlocked!'
+              : locale === 'es'
+                ? '¡Acceso Pro desbloqueado!'
+                : 'Acesso Pro liberado!',
+            'success'
+          );
+          if (resolvedConfig.autoLoadReference && resolvedConfig.referenceUrl) {
+            didAutoLoadPostRef.current = true;
+            void extractUrl(resolvedConfig.referenceUrl, false);
+          }
+        } else {
+          setVerifyingUrlKey(false);
+          pushToast(verified.error || TRANSLATIONS[locale].sales.keyInvalid, 'error');
+        }
+      } else {
+        setVerifyingUrlKey(false);
+        await configPromise;
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1039,6 +1066,24 @@ export default function App() {
     [extractUrl]
   );
 
+  if (verifyingUrlKey) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-[#F6F6F8] dark:bg-[#0B0C10] text-[#111216] dark:text-white px-4">
+        <BrandMark />
+        <div className="flex items-center gap-2.5 text-sm font-medium text-[#5C6472] dark:text-[#9CA3B2]">
+          <Loader2 className="w-4 h-4 animate-spin brand-accent-text" />
+          <span>
+            {locale === 'en'
+              ? 'Unlocking access...'
+              : locale === 'es'
+                ? 'Desbloqueando acceso...'
+                : 'Liberando seu acesso...'}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   // Standalone Sales Landing Page (NO sidebar)
   if (view === 'home') {
     return (
@@ -1077,6 +1122,7 @@ export default function App() {
           t={t}
           onClose={() => setLegalDoc(null)}
         />
+        <ToastHost toasts={toasts} onDismiss={dismissToast} />
       </>
     );
   }

@@ -134,7 +134,7 @@ const SESSION_SECRET =
 
 const CONFIGURED_ACCESS_KEY_HASHES: Buffer[] = (process.env.APP_ACCESS_KEYS || '')
   .split(',')
-  .map((item) => item.trim())
+  .map((item) => item.trim().replace(/^["']|["']$/g, '').trim())
   .filter((item) => item.length >= 4 && item.length <= 64)
   .map((key) => crypto.createHash('sha256').update(key).digest());
 

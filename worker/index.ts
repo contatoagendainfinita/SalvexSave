@@ -239,7 +239,7 @@ function parseSafeExternalUrl(raw: string | undefined): string {
 function getPublicConfig(env: WorkerEnv): PublicAppConfig {
   const accessKeys = (env.APP_ACCESS_KEYS || '')
     .split(',')
-    .map((item) => item.trim())
+    .map((item) => item.trim().replace(/^["']|["']$/g, '').trim())
     .filter((item) => item.length >= 4 && item.length <= 64);
 
   return {
@@ -360,7 +360,7 @@ async function verifyAccessKey(candidate: string, env: WorkerEnv): Promise<boole
   const cleaned = candidate.trim();
   const keys = (env.APP_ACCESS_KEYS || '')
     .split(',')
-    .map((item) => item.trim())
+    .map((item) => item.trim().replace(/^["']|["']$/g, '').trim())
     .filter((item) => item.length >= 4 && item.length <= 64);
   if (!cleaned || cleaned.length > 64 || keys.length === 0) {
     return false;
